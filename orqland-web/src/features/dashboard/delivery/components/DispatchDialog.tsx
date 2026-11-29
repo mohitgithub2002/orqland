@@ -41,7 +41,7 @@ export function agentBlocker(c: AgentConnection): string | null {
   if (c.disconnectRequestStatus === 'REQUESTED') return 'Disconnection pending';
   if (!c.agent.kycValid) return 'Verification not valid';
   if (c.agent.availability === 'OFFLINE') return 'Offline';
-  if (c.agent.availability === 'BUSY') return 'At capacity';
+  if (c.agent.atCapacity || c.agent.availability === 'BUSY') return `At capacity · ${c.agent.activeTaskCount} active deliver${c.agent.activeTaskCount === 1 ? 'y' : 'ies'}`;
   return null;
 }
 

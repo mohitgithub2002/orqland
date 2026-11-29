@@ -17,6 +17,7 @@ import {
   downloadFile,
   gql,
   gqlError,
+  goOnline,
   licenceImages,
   PLACE_ORDER as PLACE,
   SEED,
@@ -169,7 +170,14 @@ describe('Order → agent delivery → COD → earnings', () => {
     expect(d.dispatchOrder).toMatchObject({ status: 'PENDING_ASSIGNMENT', needsAttention: true, codAmount: '420.00', requiresOtp: true });
     expect(Number(d.dispatchOrder.estimatedDistanceKm)).toBeGreaterThan(6);
 
-    await gql(SEED.agentRavi, `mutation { setMyAvailability(availability: ONLINE) { availability } }`);
+    // Location must be on to go online.
+    expect(await gqlError(SEED.agentRavi, `mutation { setMyAvailability(availability: ONLINE) { availability } }`)).toMatch(/Turn on location/);
+    expect(
+      await gqlError(SEED.agentRavi, `mutation($l: AvailabilityLocationInput!) { setMyAvailability(availability: ONLINE, location: $l) { availability } }`, {
+        l: { lat: 13.08, lng: 80.27, accuracyM: 10, recordedAt: new Date(Date.now() - 10 * 60_000).toISOString() },
+      }),
+    ).toMatch(/out of date/);
+    expect((await goOnline(SEED.agentRavi)).setMyAvailability.availability).toBe('ONLINE');
     await gql(SEED.agentRavi, `mutation($i: LocationPingInput!) { recordMyLocation(input: $i) { accepted } }`, {
       i: { lat: 13.08, lng: 80.27, accuracyM: 10, recordedAt: new Date().toISOString() },
     });
@@ -316,7 +324,7 @@ describe('Integrity rules', () => {
     await gql(SEED.owner, `mutation($i: TaskReasonInput!) { cancelDeliveryTask(input: $i) { status } }`, { i: { taskId: d.dispatchOrder.id, reason: 'Will deliver ourselves' } });
 
     // Self-delivery of the same order, with a failed attempt and a re-dispatch.
-    const self = await gql(SEED.owner, `mutation($i: DispatchOrderInput!) { dispatchOrder(input: $i) { id mode } }`, { i: { orderId: id, mode: 'SELF', selfStaffName: 'Arun' } });
+    const self = await gql(SEED.owner, `mutation($i: DispatchOrderInput!) { dispatchOrder(input: $i) { id mode } }`, { i: { orderId: id, mode: 'SELF', selfStaffName: 'Arun', selfStaffPhone: '+919800000099' } });
     const upd = (step: string, extra: Record<string, unknown> = {}) =>
       gql(SEED.owner, `mutation($i: SelfDeliveryUpdateInput!) { updateSelfDelivery(input: $i) { status } }`, { i: { taskId: self.dispatchOrder.id, step, ...extra } });
     await upd('PICKED_UP');
@@ -324,7 +332,9 @@ describe('Integrity rules', () => {
     expect((await gql(SEED.owner, ORDER, { id })).orqspaceOrder.orderStatus).toBe('DELIVERY_FAILED');
     await upd('RETURNED_TO_ORIGIN', { reason: 'Back at shop' });
     await gql(SEED.owner, `mutation($id: ID!) { reopenOrderForFulfilment(input: { orderId: $id }) { orderStatus } }`, { id });
-    const second = await gql(SEED.owner, `mutation($i: DispatchOrderInput!) { dispatchOrder(input: $i) { id attemptNo } }`, { i: { orderId: id, mode: 'SELF' } });
+    // Own staff needs a name and a phone number.
+    expect(await gqlError(SEED.owner, `mutation($i: DispatchOrderInput!) { dispatchOrder(input: $i) { id } }`, { i: { orderId: id, mode: 'SELF' } })).toMatch(/name and phone number/);
+    const second = await gql(SEED.owner, `mutation($i: DispatchOrderInput!) { dispatchOrder(input: $i) { id attemptNo } }`, { i: { orderId: id, mode: 'SELF', selfStaffName: 'Arun', selfStaffPhone: '+919800000099' } });
     expect(second.dispatchOrder.attemptNo).toBe(3);
   });
 
@@ -340,7 +350,11 @@ describe('Integrity rules', () => {
 
     expect(await gqlError(SEED.owner, `mutation($i: AdminAgentActionInput!) { suspendDeliveryAgent(input: $i) { agentStatus } }`, { i: { userId: SEED.agentPriya, reason: 'x' } })).toMatch(/Insufficient role/);
     await gql(SEED.admin, `mutation($i: AdminAgentActionInput!) { suspendDeliveryAgent(input: $i) { agentStatus } }`, { i: { userId: SEED.agentPriya, reason: 'Fraud review' } });
-    expect(await gqlError(SEED.agentPriya, `mutation { setMyAvailability(availability: ONLINE) { availability } }`)).toMatch(/SUSPENDED/);
+    expect(
+      await gqlError(SEED.agentPriya, `mutation($l: AvailabilityLocationInput!) { setMyAvailability(availability: ONLINE, location: $l) { availability } }`, {
+        l: { lat: 13.08, lng: 80.27, accuracyM: 10, recordedAt: new Date().toISOString() },
+      }),
+    ).toMatch(/SUSPENDED/);
   });
 });
 

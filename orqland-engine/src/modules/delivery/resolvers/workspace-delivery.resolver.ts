@@ -14,6 +14,7 @@ import {
   DispatchOrderInput,
   ReassignTaskInput,
   SelfDeliveryUpdateInput,
+  TaskActionInput,
   TaskReasonInput,
   WorkspaceTasksFilterInput,
 } from '../dto/inputs/task.inputs';
@@ -128,6 +129,21 @@ export class WorkspaceDeliveryResolver {
   @Mutation(() => DeliveryTaskType)
   cancelDeliveryTask(@CurrentUser() user: AuthUser, @Args('input') input: TaskReasonInput) {
     return this.dispatch.cancelTask(user, input);
+  }
+
+  /**
+   * "Cancel delivery" on a live order: before pickup it is cancelled; after pickup the agent is told to bring the
+   * goods back, and the order can be reassigned or cancelled once they are returned.
+   */
+  @Mutation(() => DeliveryTaskType)
+  recallDelivery(@CurrentUser() user: AuthUser, @Args('input') input: TaskReasonInput) {
+    return this.dispatch.recallDelivery(user, input);
+  }
+
+  /** Confirms a recalled order is back at the workspace (when the agent could not confirm it in Run). */
+  @Mutation(() => DeliveryTaskType)
+  confirmDeliveryReturned(@CurrentUser() user: AuthUser, @Args('input') input: TaskActionInput) {
+    return this.dispatch.confirmReturnedToWorkspace(user, input);
   }
 
   @Mutation(() => DeliveryTaskType)

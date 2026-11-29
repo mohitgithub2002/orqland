@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { deliveryService } from '../services/delivery.service';
 import type { ConnectionStatus, TaskStatus } from '../types/delivery.types';
+import { useFallbackInterval } from '@/features/dashboard/common/realtime/useRealtime';
 
 export const deliveryKeys = {
   all: ['delivery'] as const,
@@ -25,11 +26,12 @@ const on = (id: string | null) => ({ enabled: !!id });
 export const useDeliverySettings = (orqspaceId: string | null) =>
   useQuery({ queryKey: deliveryKeys.settings(orqspaceId ?? ''), queryFn: () => deliveryService.settings(orqspaceId!), ...on(orqspaceId) });
 
+// Live data is refreshed by realtime events (see useDeliveryRealtime); polling is only a fallback while the socket is down.
 export const useDeliveryAgents = (orqspaceId: string | null, statuses?: ConnectionStatus[]) =>
-  useQuery({ queryKey: deliveryKeys.agents(orqspaceId ?? '', statuses), queryFn: () => deliveryService.agents(orqspaceId!, statuses), ...on(orqspaceId), refetchInterval: 20_000 });
+  useQuery({ queryKey: deliveryKeys.agents(orqspaceId ?? '', statuses), queryFn: () => deliveryService.agents(orqspaceId!, statuses), ...on(orqspaceId), refetchInterval: useFallbackInterval(60_000) });
 
 export const useLiveDeliveries = (orqspaceId: string | null) =>
-  useQuery({ queryKey: deliveryKeys.live(orqspaceId ?? ''), queryFn: () => deliveryService.live(orqspaceId!), ...on(orqspaceId), refetchInterval: 10_000 });
+  useQuery({ queryKey: deliveryKeys.live(orqspaceId ?? ''), queryFn: () => deliveryService.live(orqspaceId!), ...on(orqspaceId), refetchInterval: useFallbackInterval(30_000) });
 
 export const useDeliveryTasks = (orqspaceId: string | null, statuses: TaskStatus[] | undefined, search: string, page: number) =>
   useQuery({
@@ -39,10 +41,10 @@ export const useDeliveryTasks = (orqspaceId: string | null, statuses: TaskStatus
   });
 
 export const useDeliveryTask = (taskId: string | null) =>
-  useQuery({ queryKey: deliveryKeys.task(taskId ?? ''), queryFn: () => deliveryService.task(taskId!), ...on(taskId), refetchInterval: 10_000 });
+  useQuery({ queryKey: deliveryKeys.task(taskId ?? ''), queryFn: () => deliveryService.task(taskId!), ...on(taskId), refetchInterval: useFallbackInterval(30_000) });
 
 export const useTaskTrace = (taskId: string | null) =>
-  useQuery({ queryKey: deliveryKeys.trace(taskId ?? ''), queryFn: () => deliveryService.trace(taskId!), ...on(taskId), refetchInterval: 15_000 });
+  useQuery({ queryKey: deliveryKeys.trace(taskId ?? ''), queryFn: () => deliveryService.trace(taskId!), ...on(taskId), refetchInterval: useFallbackInterval(30_000) });
 
 export const useCodRecords = (orqspaceId: string | null, statuses?: string[]) =>
   useQuery({ queryKey: deliveryKeys.cod(orqspaceId ?? '', statuses), queryFn: () => deliveryService.codRecords(orqspaceId!, statuses), ...on(orqspaceId) });
@@ -61,7 +63,7 @@ export const useAgentSearch = (orqspaceId: string) =>
   useMutation({ mutationFn: (orqUserId: string) => deliveryService.searchAgent(orqspaceId, orqUserId) });
 
 export const useDeliveryOperations = (orqspaceId: string | null) =>
-  useQuery({ queryKey: deliveryKeys.operations(orqspaceId ?? ''), queryFn: () => deliveryService.operations(orqspaceId!), ...on(orqspaceId), refetchInterval: 15_000 });
+  useQuery({ queryKey: deliveryKeys.operations(orqspaceId ?? ''), queryFn: () => deliveryService.operations(orqspaceId!), ...on(orqspaceId), refetchInterval: useFallbackInterval(60_000) });
 
 export const useDeliveryStatements = (orqspaceId: string | null, period: string) =>
   useQuery({ queryKey: deliveryKeys.statements(orqspaceId ?? '', period), queryFn: () => deliveryService.statements(orqspaceId!, period), ...on(orqspaceId) });
@@ -77,6 +79,8 @@ type Action = keyof Pick<
   | 'dispatch'
   | 'reassign'
   | 'cancelTask'
+  | 'recall'
+  | 'confirmReturned'
   | 'overrideDelivered'
   | 'selfUpdate'
   | 'recordSettlement'

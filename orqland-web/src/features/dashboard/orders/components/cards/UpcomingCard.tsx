@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { ReasonDialog } from '@/features/dashboard/common/components/ReasonDialog';
 import { timeAgo } from '@/features/dashboard/common/utils/format';
-import { DEFAULT_PREP_MINUTES, deliveryTypeLabel, formatClock, formatWhen, isPickupOrder, PREP_OPTIONS, travelMinutes } from '../../utils/order-display';
+import { DEFAULT_PREP_MINUTES, deliveryTypeLabel, formatClock, formatWhen, isPickupOrder, PREP_OPTIONS, SCHEDULE_LEAD_MINUTES, travelMinutes } from '../../utils/order-display';
 import { ActionButton, CustomerNote, Fact, Facts, InlineError, OrderCardFrame, StatusHeading } from './parts';
 import type { OrderCardProps } from './types';
 import { useCardAction } from './useCardAction';
@@ -11,11 +11,13 @@ import { useCardAction } from './useCardAction';
 /** Accepted, preparation not started: choose the preparation time and start. */
 export function UpcomingCard({ order, onOpen }: OrderCardProps) {
   const { run, pending, error } = useCardAction(order.id);
-  const [minutes, setMinutes] = useState(order.preparationMinutes ?? DEFAULT_PREP_MINUTES);
+  // Pre-selects the longest per-product preparation time (else the workspace default); the time is set only here.
+  const [minutes, setMinutes] = useState(order.preparationMinutes ?? order.suggestedPreparationMinutes ?? DEFAULT_PREP_MINUTES);
+  const dueNow = !order.scheduledFor || new Date(order.scheduledFor).getTime() - Date.now() <= SCHEDULE_LEAD_MINUTES * 60_000;
   const [cancelOpen, setCancelOpen] = useState(false);
   const pickup = isPickupOrder(order);
   const options = PREP_OPTIONS.includes(minutes) ? PREP_OPTIONS : [...PREP_OPTIONS, minutes].sort((a, b) => a - b);
-  const travel = pickup ? 0 : (travelMinutes(order.distanceFromPickupKm) ?? 0);
+  const travel = pickup ? 0 : (travelMinutes(order.distanceFromPickupKm) ?? 0) + 10;
   const startBy = order.scheduledFor ? new Date(order.scheduledFor).getTime() - (minutes + travel) * 60_000 : null;
   const late = startBy !== null && startBy < Date.now();
 
@@ -26,8 +28,12 @@ export function UpcomingCard({ order, onOpen }: OrderCardProps) {
       heading={
         <StatusHeading
           tone="amber"
-          title={order.scheduledFor ? (pickup ? 'Pickup scheduled' : 'Delivery scheduled') : 'Accepted'}
-          sub={order.scheduledFor ? `For ${formatWhen(order.scheduledFor)}` : `Accepted ${timeAgo(order.acceptedAt)} · as soon as possible`}
+          title={order.scheduledFor && !dueNow ? (pickup ? 'Pickup scheduled' : 'Delivery scheduled') : 'Start preparation'}
+          sub={
+            order.scheduledFor
+              ? `${pickup ? 'Pickup' : 'Delivery'} ${formatWhen(order.scheduledFor, order.timezone)} · schedule confirmed`
+              : `Accepted ${timeAgo(order.acceptedAt)} · as soon as possible`
+          }
         />
       }
       actions={

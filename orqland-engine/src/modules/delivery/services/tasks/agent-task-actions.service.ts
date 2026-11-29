@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import type { AuthUser } from '@/core/decorators/current-user.decorator';
 import { DRIZZLE, type DrizzleDB } from '@/infrastructure/database/drizzle.module';
 import { deliveryConfig } from '@/config/delivery.config';
-import { deliveryAgentProfiles, deliveryOffers, orders, orqspaces, type DeliveryTaskStatus } from '@/infrastructure/database/schema';
+import { deliveryAgentProfiles, deliveryOffers, orders, type DeliveryTaskStatus } from '@/infrastructure/database/schema';
 import type { CompleteDeliveryInput, FailDeliveryInput, OfferResponseInput, TaskActionInput } from '../../dto/inputs/task.inputs';
 import type { DeliveryTaskType } from '../../dto/types/delivery-task.type';
 import { assessAgentKyc } from '../../helpers/agent-eligibility';
@@ -183,8 +183,24 @@ export class AgentTaskActionsService {
     return result;
   }
 
+  /**
+   * Back at the pickup point with the goods — after a failed delivery, or after the workspace recalled the delivery.
+   * A recalled order is confirmed at the pickup point (same geofence as pickup), which lets the workspace reassign
+   * or cancel it.
+   */
   async returnToOrigin(user: AuthUser, input: TaskActionInput): Promise<DeliveryTaskType> {
-    const result = await this.step(user, input, 'RETURNED_TO_ORIGIN', 'Returned to pickup point');
+    const existing = await this.query.find(input.taskId);
+    if (existing.agentUserId !== user.id) throw new NotFoundException('Delivery not found');
+    if (existing.status === 'RECALLED') {
+      const geofence = checkPickupGeofence(
+        { pickupLat: existing.pickupLat, pickupLng: existing.pickupLng, lat: input.lat, lng: input.lng, accuracyM: input.accuracyM },
+        deliveryConfig.pickupGeofenceMeters,
+        deliveryConfig.pickupGeofenceMaxAccuracyMeters,
+      );
+      if (!geofence.ok) throw new BadRequestException({ code: geofence.code, message: geofence.message.replace(/confirm pickup|confirm the pickup|pickup it must be confirmed/gi, 'confirm the return'), distanceM: geofence.distanceM });
+    }
+    const result = await this.step(user, input, 'RETURNED_TO_ORIGIN', existing.status === 'RECALLED' ? 'Returned to the workspace after recall' : 'Returned to pickup point');
+    if (existing.status === 'RECALLED') await this.notifyWorkspace(input.taskId, 'Recalled order returned — reassign or cancel it');
     await this.connections.finalizeRequestedDisconnects({ agentUserId: user.id });
     return result;
   }
@@ -205,16 +221,14 @@ export class AgentTaskActionsService {
 
   private async notifyWorkspace(taskId: string, title: string) {
     const task = await this.query.find(taskId);
-    const [space] = await this.db.select({ ownerId: orqspaces.ownerId }).from(orqspaces).where(eq(orqspaces.id, task.orqspaceId));
-    await this.notifier.send({ userId: space.ownerId, type: 'DELIVERY_STATUS_CHANGED', title, body: task.taskNumber });
+    await this.notifier.sendToWorkspace(task.orqspaceId, { type: 'DELIVERY_STATUS_CHANGED', title, body: task.taskNumber, data: { taskId } });
   }
 
   private async notifyOutcome(outcome: AssignmentOutcome, orqspaceId: string) {
     if (outcome.offer) {
       await this.notifier.send({ userId: outcome.offer.agentUserId, type: 'DELIVERY_OFFERED', title: 'New delivery offer', body: `₹${outcome.offer.ratePerKmOffered}/km` });
     } else if (outcome.attentionReason && orqspaceId) {
-      const [space] = await this.db.select({ ownerId: orqspaces.ownerId }).from(orqspaces).where(eq(orqspaces.id, orqspaceId));
-      await this.notifier.send({ userId: space.ownerId, type: 'DELIVERY_UNASSIGNED', title: 'Delivery needs an agent', body: outcome.attentionReason });
+      await this.notifier.sendToWorkspace(orqspaceId, { type: 'DELIVERY_UNASSIGNED', title: 'Delivery needs an agent', body: outcome.attentionReason });
     }
   }
 }

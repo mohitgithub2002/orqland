@@ -10,6 +10,7 @@ import {
 } from '@/infrastructure/database/schema';
 import { gqlEnumFrom } from '@/core/utils/gql-enum';
 import { ORDER_QUEUES } from '../../helpers/order-queues';
+import { ORDER_DELIVERY_TYPES } from '../../helpers/order-stages';
 
 export const ActorRoleGql = gqlEnumFrom(actorRoleEnum.enumValues, 'ActorRole');
 export const OrderStatusGql = gqlEnumFrom(orderStatusEnum.enumValues, 'OrderStatus');
@@ -26,3 +27,4 @@ export const OrderPaymentRecordStatusGql = gqlEnumFrom(
   'OrderPaymentRecordStatus',
 );
 export const OrderQueueGql = gqlEnumFrom(ORDER_QUEUES, 'OrderQueue');
+export const OrderDeliveryTypeGql = gqlEnumFrom(ORDER_DELIVERY_TYPES, 'OrderDeliveryType');

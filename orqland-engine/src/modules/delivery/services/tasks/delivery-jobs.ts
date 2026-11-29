@@ -9,6 +9,7 @@ import { DeliveryFilesService } from '../files/delivery-files.service';
 import { DeliveryNotifierService } from '../notifications/delivery-notifier.service';
 import { DeliverySettingsService } from '../settings/delivery-settings.service';
 import { TrackingService } from '../tracking/tracking.service';
+import { AgentAvailabilityService } from '../agents/agent-availability.service';
 import { AssignmentEngineService } from './assignment-engine.service';
 
 /**
@@ -27,7 +28,24 @@ export class DeliveryJobs {
     private readonly tracking: TrackingService,
     private readonly notifier: DeliveryNotifierService,
     private readonly files: DeliveryFilesService,
+    private readonly availability: AgentAvailabilityService,
   ) {}
+
+  /** Location enforcement: ONLINE agents whose GPS stopped updating are set offline (they are told why). */
+  @Interval('delivery-gps-offline', 60_000)
+  async offlineWithoutLocation(): Promise<number> {
+    const agents = await this.availability.offlineAgentsWithoutLocation();
+    for (const userId of agents) {
+      await this.notifier.send({
+        userId,
+        type: 'AGENT_SET_OFFLINE',
+        title: 'You are offline',
+        body: `We stopped receiving your location for ${deliveryConfig.gpsOfflineAfterMinutes} minutes, so new deliveries are paused. Turn on GPS and go online again.`,
+      });
+    }
+    if (agents.length) this.logger.log(`Set ${agents.length} agent(s) offline: no location updates`);
+    return agents.length;
+  }
 
   /** Expires unanswered offers and moves auto-assigned tasks to the next agent. */
   @Interval('delivery-offer-expiry', 30_000)

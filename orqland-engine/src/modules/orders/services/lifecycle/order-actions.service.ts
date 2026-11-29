@@ -7,6 +7,7 @@ import { orders, orderStatusHistory, type OrderStatus } from '@/infrastructure/d
 import type {
   AcceptOrderInput,
   ApproveRefundInput,
+  ConfirmCustomerPickupInput,
   ExtendPreparationInput,
   MarkOrderReturnedInput,
   OrderActionInput,
@@ -18,8 +19,11 @@ import type {
 import { AuditService } from '../shared/audit.service';
 import { OrdersQueryService } from '../orders-query.service';
 import { OrqspaceAccessService } from '../shared/orqspace-access.service';
+import { matchesOrderReference, verifyPickupCode } from '../../helpers/pickup-code';
+import { isPickupFulfilment } from '../../helpers/order-timing';
 import { OrderLifecycleService, type OrderRow } from './order-lifecycle.service';
 import { OrderPaymentsService } from './order-payments.service';
+import { OrderTimingService } from './order-timing.service';
 
 /** Authorization-aware entry points for workspace and customer order actions. */
 @Injectable()
@@ -31,17 +35,22 @@ export class OrderActionsService {
     private readonly query: OrdersQueryService,
     private readonly access: OrqspaceAccessService,
     private readonly audit: AuditService,
+    private readonly timing: OrderTimingService,
   ) {}
 
-  /** Accept, or "Accept & Start Prep" (accept and start the preparation timer atomically). */
+  /**
+   * Accept, or "Accept & Start Prep" (accept and start the preparation timer atomically).
+   * Accepting a scheduled order confirms its date and time ("Schedule confirmation").
+   */
   async accept(user: AuthUser, input: AcceptOrderInput) {
     const order = await this.query.findOrder(input.orderId);
     const actor = await this.access.assertCanManage(user, order.orqspaceId);
     const who = { userId: actor.userId, role: actor.role };
     await this.db.transaction(async (tx) => {
-      await this.lifecycle.transition({ orderId: order.id, to: 'ACCEPTED', actor: who, reason: input.note ?? null }, tx);
+      const accepted = await this.lifecycle.transition({ orderId: order.id, to: 'ACCEPTED', actor: who, reason: input.note ?? null }, tx);
       if (input.startPreparation) {
-        await this.lifecycle.transition({ orderId: order.id, to: 'PREPARING', actor: who, patch: preparationPatch(input.preparationMinutes) }, tx);
+        const patch = await this.timing.startPreparationPatch(accepted, input.preparationMinutes, tx);
+        await this.lifecycle.transition({ orderId: order.id, to: 'PREPARING', actor: who, patch, metadata: { estimate: patch.fulfilmentEstimate } }, tx);
       }
     });
     return this.query.getForWorkspace(user, order.id);
@@ -51,8 +60,24 @@ export class OrderActionsService {
     return this.workspaceTransition(user, input.orderId, 'REJECTED', input.reason);
   }
 
-  startPreparing(user: AuthUser, input: StartPreparationInput) {
-    return this.workspaceTransition(user, input.orderId, 'PREPARING', input.note, preparationPatch(input.preparationMinutes));
+  /**
+   * "Start Preparation" — the only place the preparation time is set. It defaults to the longest per-product time
+   * (else the workspace default) and also fixes the promised completion time the order's delay is measured against.
+   */
+  async startPreparing(user: AuthUser, input: StartPreparationInput) {
+    const order = await this.query.findOrder(input.orderId);
+    const actor = await this.access.assertCanManage(user, order.orqspaceId);
+    const patch = await this.timing.startPreparationPatch(order, input.preparationMinutes);
+    await this.lifecycle.transition({
+      orderId: order.id,
+      to: 'PREPARING',
+      from: ['ACCEPTED'],
+      actor: { userId: actor.userId, role: actor.role },
+      reason: input.note ?? null,
+      patch,
+      metadata: { estimate: patch.fulfilmentEstimate },
+    });
+    return this.query.getForWorkspace(user, order.id);
   }
 
   /** "+2 Mins": moves the preparation deadline (from now if it has already passed). */
@@ -70,6 +95,7 @@ export class OrderActionsService {
         .where(and(eq(orders.id, order.id), eq(orders.orderStatus, 'PREPARING')))
         .returning({ preparationDueAt: orders.preparationDueAt });
       if (!updated) throw new ConflictException({ code: 'ORDER_STATUS_CHANGED', message: 'Only orders in preparation have a timer to extend' });
+      this.lifecycle.publishChanged(order);
       await this.audit.record(tx, {
         entityType: 'order',
         entityId: order.id,
@@ -91,16 +117,80 @@ export class OrderActionsService {
     return this.workspaceTransition(user, input.orderId, 'AWAITING_CUSTOMER_PICKUP', input.note);
   }
 
-  confirmCustomerPickup(user: AuthUser, input: OrderActionInput) {
-    return this.workspaceTransition(user, input.orderId, 'PICKED_UP', input.note);
+  /**
+   * "Pickup verification → Pickup confirmed → Order completed": the customer shows their 4-digit pickup code
+   * (or reads out the order number) and the workspace hands the order over.
+   */
+  async confirmCustomerPickup(user: AuthUser, input: ConfirmCustomerPickupInput) {
+    const order = await this.query.findOrder(input.orderId);
+    const actor = await this.access.assertCanManage(user, order.orqspaceId);
+    let method: 'OTP' | 'ORDER_REFERENCE';
+    if (input.code?.trim()) {
+      if (!verifyPickupCode(order.id, input.code)) throw new BadRequestException({ code: 'INVALID_PICKUP_CODE', message: 'The pickup code is incorrect' });
+      method = 'OTP';
+    } else if (input.orderReference?.trim()) {
+      if (!matchesOrderReference(order.orderNumber, input.orderReference)) throw new BadRequestException({ code: 'INVALID_ORDER_REFERENCE', message: 'That order number does not match this order' });
+      method = 'ORDER_REFERENCE';
+    } else {
+      throw new BadRequestException('Enter the customer’s 4-digit pickup code or their order number');
+    }
+    await this.lifecycle.transition({
+      orderId: order.id,
+      to: 'PICKED_UP',
+      from: ['AWAITING_CUSTOMER_PICKUP'],
+      actor: { userId: actor.userId, role: actor.role },
+      reason: input.note ?? null,
+      patch: { pickupVerifiedAt: new Date(), pickupVerificationMethod: method },
+      metadata: { verification: method },
+    });
+    return this.query.getForWorkspace(user, order.id);
   }
 
-  /** Back to READY_FOR_FULFILMENT after a failed delivery or a changed pickup plan. */
-  reopenForFulfilment(user: AuthUser, input: OrderActionInput) {
+  /** "Customer arrival / pickup initiated": the customer tells the shop they are there to collect. */
+  async markCustomerArrived(user: AuthUser, input: OrderActionInput) {
+    const order = await this.assertCustomer(user, input.orderId);
+    if (!isPickupFulfilment(order)) throw new BadRequestException('This order is being delivered to you');
+    if (!['AWAITING_CUSTOMER_PICKUP', 'READY_FOR_FULFILMENT', 'PREPARING'].includes(order.orderStatus)) {
+      throw new BadRequestException(order.orderStatus === 'PICKED_UP' ? 'You have already collected this order' : 'The shop has not started preparing this order yet');
+    }
+    if (!order.customerArrivedAt) {
+      await this.db.transaction(async (tx) => {
+        await tx.update(orders).set({ customerArrivedAt: new Date() }).where(eq(orders.id, order.id));
+        await this.audit.record(tx, { entityType: 'order', entityId: order.id, action: 'order.customer_arrived', actorUserId: user.id, actorRole: 'CUSTOMER', reason: input.note ?? null });
+      });
+      this.lifecycle.publishChanged(order);
+      await this.lifecycle.notice({
+        orqspaceId: order.orqspaceId,
+        orderId: order.id,
+        audience: 'WORKSPACE',
+        type: 'ORDER_CUSTOMER_ARRIVED',
+        title: `Customer arrived for ${order.orderNumber}`,
+        body: `${order.buyerSnapshot.name} is at the shop to collect the order${input.note ? ` — ${input.note}` : ''}`,
+      });
+    }
+    return this.query.getForCustomer(user, input.orderId);
+  }
+
+  /**
+   * Back to READY_FOR_FULFILMENT after a failed delivery, a changed pickup plan, or — once the agent has brought the
+   * goods back — a recalled delivery ("reassign").
+   */
+  async reopenForFulfilment(user: AuthUser, input: OrderActionInput) {
+    const order = await this.query.findOrder(input.orderId);
+    this.assertGoodsBack(order, 'reassign the delivery');
     return this.workspaceTransition(user, input.orderId, 'READY_FOR_FULFILMENT', input.note);
   }
 
-  cancelByWorkspace(user: AuthUser, input: OrderReasonInput) {
+  /**
+   * Workspace cancellation with a free-text reason the customer sees. A live delivery cannot be cancelled outright:
+   * recall it first; once the agent has returned the goods the order can be cancelled fully.
+   */
+  async cancelByWorkspace(user: AuthUser, input: OrderReasonInput) {
+    const order = await this.query.findOrder(input.orderId);
+    if (order.orderStatus === 'OUT_FOR_DELIVERY') {
+      throw new BadRequestException({ code: 'RECALL_FIRST', message: 'The order is out for delivery. Recall the delivery first — once the agent has returned the goods you can cancel the order.' });
+    }
+    this.assertGoodsBack(order, 'cancel the order');
     return this.workspaceTransition(user, input.orderId, 'CANCELLED', input.reason);
   }
 
@@ -149,6 +239,7 @@ export class OrderActionsService {
         recordedByUserId: actor.userId,
       }),
     );
+    this.lifecycle.publishChanged(order);
     return this.query.getForWorkspace(user, order.id);
   }
 
@@ -173,6 +264,7 @@ export class OrderActionsService {
         .where(eq(orders.id, order.id));
       await this.audit.record(tx, { entityType: 'order', entityId: order.id, action: 'order.cancel_requested', actorUserId: user.id, actorRole: 'CUSTOMER', reason: input.reason });
     });
+    this.lifecycle.publishChanged(order);
     return this.query.getForCustomer(user, input.orderId);
   }
 
@@ -200,6 +292,7 @@ export class OrderActionsService {
       await tx.update(orders).set({ cancelRequestStatus: 'DECLINED', cancelRequestResolution: input.reason.trim() }).where(eq(orders.id, order.id));
       await this.audit.record(tx, { entityType: 'order', entityId: order.id, action: 'order.cancel_request_declined', actorUserId: actor.userId, actorRole: actor.role, reason: input.reason });
     });
+    this.lifecycle.publishChanged(order);
     return this.query.getForWorkspace(user, order.id);
   }
 
@@ -213,6 +306,7 @@ export class OrderActionsService {
       await tx.update(orders).set({ returnPickupDate: input.pickupDate }).where(eq(orders.id, order.id));
       await this.audit.record(tx, { entityType: 'order', entityId: order.id, action: 'order.return_pickup_scheduled', actorUserId: actor.userId, actorRole: actor.role, after: { pickupDate: input.pickupDate } });
     });
+    this.lifecycle.publishChanged(order);
     return this.query.getForWorkspace(user, order.id);
   }
 
@@ -239,6 +333,7 @@ export class OrderActionsService {
       });
       await this.audit.record(tx, { entityType: 'order', entityId: order.id, action: 'order.refund_approved', actorUserId: actor.userId, actorRole: actor.role, after: { amount: due } });
     });
+    this.lifecycle.publishChanged(order);
     return this.query.getForWorkspace(user, order.id);
   }
 
@@ -270,6 +365,13 @@ export class OrderActionsService {
     return this.query.getForWorkspace(user, updated.id);
   }
 
+  /** A recalled order can only be reassigned or cancelled once the agent has brought the goods back. */
+  private assertGoodsBack(order: OrderRow, action: string) {
+    if (order.orderStatus === 'DELIVERY_RECALLED' && !order.returnedToWorkspaceAt) {
+      throw new BadRequestException({ code: 'AWAITING_RETURN', message: `The agent is bringing the order back. You can ${action} once it has been returned.` });
+    }
+  }
+
   private async assertCustomer(user: AuthUser, orderId: string): Promise<OrderRow> {
     const order = await this.query.findOrder(orderId);
     if (order.customerId !== user.id) throw new NotFoundException('Order not found');
@@ -279,8 +381,3 @@ export class OrderActionsService {
 
 /** After acceptance the customer can ask to cancel until the order leaves the workspace. */
 const CANCEL_REQUESTABLE: OrderStatus[] = ['ACCEPTED', 'PREPARING', 'READY_FOR_FULFILMENT', 'AWAITING_CUSTOMER_PICKUP'];
-
-function preparationPatch(minutes: number | undefined): Partial<OrderRow> {
-  const m = minutes ?? ordersConfig.defaultPreparationMinutes;
-  return { preparationMinutes: m, preparationDueAt: new Date(Date.now() + m * 60_000) };
-}

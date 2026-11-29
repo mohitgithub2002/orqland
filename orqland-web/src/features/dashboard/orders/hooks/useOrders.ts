@@ -4,6 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import type { OrderActionName } from '../graphql/orders.graphql';
 import { ordersService } from '../services/orders.service';
 import type { OrdersFilter } from '../types/order.types';
+import { useFallbackInterval } from '@/features/dashboard/common/realtime/useRealtime';
 
 export const orderKeys = {
   all: ['orders'] as const,
@@ -19,7 +20,7 @@ export function useOrqspaceOrders(filter: OrdersFilter | null) {
     queryFn: () => ordersService.list(filter!),
     enabled: !!filter,
     placeholderData: keepPreviousData,
-    refetchInterval: 15_000,
+    refetchInterval: useFallbackInterval(30_000),
   });
 }
 
@@ -28,12 +29,12 @@ export function useOrderCounts(orqspaceId: string | null) {
     queryKey: orderKeys.counts(orqspaceId ?? 'none'),
     queryFn: () => ordersService.counts(orqspaceId!),
     enabled: !!orqspaceId,
-    refetchInterval: 20_000,
+    refetchInterval: useFallbackInterval(60_000),
   });
 }
 
 export function useOrderSummary(orqspaceId: string | null) {
-  return useQuery({ queryKey: orderKeys.summary(orqspaceId ?? 'none'), queryFn: () => ordersService.summary(orqspaceId!), enabled: !!orqspaceId, refetchInterval: 20_000 });
+  return useQuery({ queryKey: orderKeys.summary(orqspaceId ?? 'none'), queryFn: () => ordersService.summary(orqspaceId!), enabled: !!orqspaceId, refetchInterval: useFallbackInterval(60_000) });
 }
 
 /** Upload (REST) + attach an invoice to a completed order. */
@@ -50,7 +51,7 @@ export function useOrderDetail(orderId: string | null) {
     queryKey: orderKeys.detail(orderId ?? 'none'),
     queryFn: () => ordersService.detail(orderId!),
     enabled: !!orderId,
-    refetchInterval: 15_000,
+    refetchInterval: useFallbackInterval(30_000),
   });
 }
 

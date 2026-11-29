@@ -22,8 +22,8 @@ export function NewOrderCard({ order, onOpen }: OrderCardProps) {
       heading={
         <StatusHeading
           tone="blue"
-          title={order.scheduledFor ? (pickup ? 'Pickup scheduled' : 'Delivery scheduled') : 'New order'}
-          sub={order.scheduledFor ? `For ${formatWhen(order.scheduledFor)} · received ${timeAgo(order.createdAt)}` : `Received ${timeAgo(order.createdAt)}`}
+          title={order.scheduledFor ? (pickup ? 'Scheduled pickup' : 'Scheduled delivery') : 'New order'}
+          sub={order.scheduledFor ? `For ${formatWhen(order.scheduledFor, order.timezone)} · received ${timeAgo(order.createdAt)}` : `Received ${timeAgo(order.createdAt)}`}
         />
       }
       actions={
@@ -32,14 +32,14 @@ export function NewOrderCard({ order, onOpen }: OrderCardProps) {
             Decline
           </ActionButton>
           <ActionButton variant="accept" disabled={pending} onClick={() => run('acceptOrder')}>
-            {pending ? 'Accepting…' : 'Accept'}
+            {pending ? 'Accepting…' : order.scheduledFor ? 'Accept & confirm time' : 'Accept'}
           </ActionButton>
         </>
       }
     >
       <Facts>
         <Fact label="Delivery type">{deliveryTypeLabel(order)}</Fact>
-        <Fact label="Wanted">{order.scheduledFor ? formatWhen(order.scheduledFor) : 'As soon as possible'}</Fact>
+        <Fact label="Wanted">{order.scheduledFor ? formatWhen(order.scheduledFor, order.timezone) : 'As soon as possible'}</Fact>
       </Facts>
       <CustomerNote order={order} />
       {lowStock.length > 0 && (

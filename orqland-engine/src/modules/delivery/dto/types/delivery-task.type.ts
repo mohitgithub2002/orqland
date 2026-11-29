@@ -73,6 +73,13 @@ export class DeliveryTaskType {
   @Field(() => Number, { nullable: true }) dropoffLat: number | null;
   @Field(() => Number, { nullable: true }) dropoffLng: number | null;
   @Field(() => String, { nullable: true }) estimatedDistanceKm: string | null;
+  /** Trip driving time (Mapbox Directions, or a city-speed estimate when Mapbox is not configured). */
+  @Field(() => Int, { nullable: true }) estimatedDurationMinutes: number | null;
+  /** MAPBOX | ESTIMATE */
+  @Field(() => String, { nullable: true }) routeSource: string | null;
+  @Field(() => Date, { nullable: true }) recalledAt: Date | null;
+  @Field(() => String, { nullable: true }) recallReason: string | null;
+  @Field(() => Date, { nullable: true }) returnedAt: Date | null;
   @Field(() => String, { nullable: true }) measuredDistanceKm: string | null;
   /** Rate × estimated km. Always an estimate — final earnings depend on approved km. */
   @Field(() => String, { nullable: true }) estimatedEarnings: string | null;

@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { gqlErrorMessage } from '@/features/dashboard/common/utils/gqlError';
 import { useDeliveryAction, useDeliverySettings } from '../hooks/useDelivery';
+import { PreparationTimesPanel, WorkspaceAdminsPanel } from '@/features/dashboard/orders/components/WorkspaceSettingsPanels';
 
 const text = (max: number) => z.string().max(max, `Keep this under ${max} characters`).optional();
 const schema = z.object({
@@ -106,6 +107,7 @@ export function SettingsView({ orqspaceId }: { orqspaceId: string }) {
   });
 
   return (
+    <>
     <form onSubmit={submit} noValidate className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
       <div className="space-y-5">
         <Panel title="Pickup point" description="Where agents collect orders. Required for agent delivery, distance estimates and earnings." bodyClassName="grid gap-3 p-4 sm:grid-cols-2">
@@ -195,6 +197,11 @@ export function SettingsView({ orqspaceId }: { orqspaceId: string }) {
         <p className="text-[12px] text-muted-foreground">{hasPoint ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : 'Enter coordinates to place the pickup point.'}</p>
       </div>
     </form>
+    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <PreparationTimesPanel orqspaceId={orqspaceId} />
+      <WorkspaceAdminsPanel orqspaceId={orqspaceId} />
+    </div>
+    </>
   );
 }
 

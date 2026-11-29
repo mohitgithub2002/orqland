@@ -32,25 +32,24 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Offline map fallback: a quiet grid so markers and routes stay readable without tiles. */
+/* Mapbox map: greyscale basemap to match the neutral design. */
 .ops-map {
   background-color: #f1f1ee;
-  background-image:
-    linear-gradient(#e4e3de 1px, transparent 1px),
-    linear-gradient(90deg, #e4e3de 1px, transparent 1px);
-  background-size: 32px 32px;
 }
-.ops-map .leaflet-tile-pane {
+.ops-map .mapboxgl-canvas {
   filter: grayscale(1) contrast(1.05) brightness(1.02);
 }
-.ops-map .leaflet-control-attribution {
+.ops-map .mapboxgl-ctrl-attrib {
   font-size: 9px;
-  background: rgb(255 255 255 / 0.8);
 }
 .ops-marker {
   display: flex;
   align-items: center;
   justify-content: center;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
 }
 
 @keyframes ops-ping {
@@ -60,11 +59,14 @@
 .ops-ping {
   animation: ops-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
+@keyframes ops-ping-svg {
+  0% { r: 9; opacity: 0.5; }
+  80%, 100% { r: 20; opacity: 0; }
+}
+.ops-ping-svg {
+  animation: ops-ping-svg 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
 @media (prefers-reduced-motion: reduce) {
-  .ops-ping { animation: none; }
+  .ops-ping, .ops-ping-svg { animation: none; }
 }
 
-.ops-map.leaflet-container {
-  background-color: #f1f1ee;
-  font-family: inherit;
-}

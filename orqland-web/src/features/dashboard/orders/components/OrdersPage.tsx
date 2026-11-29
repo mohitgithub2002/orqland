@@ -3,10 +3,11 @@
 import '@/styles/ops-theme.css';
 import '@/styles/order-cards.css';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowDownRight, ArrowRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, IndianRupee, RefreshCw, Search, Timer } from 'lucide-react';
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, IndianRupee, RefreshCw, Search, Timer, TriangleAlert } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useActiveOrqspaceId } from '@/features/dashboard/common/hooks/useActiveOrqspaceId';
+import { useRealtimeConnected, useRealtimeInvalidate, useRealtimeRoom } from '@/features/dashboard/common/realtime/useRealtime';
 import { formatMoney } from '@/features/dashboard/common/utils/format';
 import { gqlErrorMessage } from '@/features/dashboard/common/utils/gqlError';
 import { cn } from '@/lib/utils';
@@ -21,8 +22,8 @@ const SECTION_SIZE = 4;
 
 /** Links from elsewhere (e.g. Delivery overview) may still pass ?status=…; map them to a tab. */
 const STATUS_TO_TAB: Partial<Record<OrderStatus, OrderQueue>> = {
-  PLACED: 'UPCOMING',
-  ACCEPTED: 'UPCOMING',
+  PLACED: 'NEW',
+  ACCEPTED: 'PROCESSING',
   PREPARING: 'PROCESSING',
   READY_FOR_FULFILMENT: 'ONGOING',
   AWAITING_CUSTOMER_PICKUP: 'ONGOING',
@@ -33,16 +34,18 @@ const STATUS_TO_TAB: Partial<Record<OrderStatus, OrderQueue>> = {
   REJECTED: 'CANCELLED',
   RETURN_REQUESTED: 'SUPPORT',
   DELIVERY_FAILED: 'SUPPORT',
+  DELIVERY_RECALLED: 'ONGOING',
   RETURNED: 'SUPPORT',
 };
 
 /** "All" tab: what needs attention first, each section linking to its tab. */
 const SECTIONS: { queue: OrderQueue; title: string; tab: OrderQueue; statuses?: OrderStatus[]; hint: string }[] = [
-  { queue: 'NEW', title: 'New entries', tab: 'UPCOMING', hint: 'Accept or decline' },
+  { queue: 'DELAYED', title: 'Delayed', tab: 'DELAYED', hint: 'Past their promised time — act on these first' },
+  { queue: 'NEW', title: 'New entries', tab: 'NEW', hint: 'Accept or decline' },
   { queue: 'CANCEL_REQUESTS', title: 'Cancel requests', tab: 'CANCELLED', hint: 'The customer asked to cancel' },
-  { queue: 'PROCESSING', title: 'Processing', tab: 'PROCESSING', hint: 'Preparation timers running' },
-  { queue: 'ONGOING', title: 'Ongoing', tab: 'ONGOING', hint: 'Prepared, on the way or waiting for pickup' },
-  { queue: 'UPCOMING', title: 'Upcoming', tab: 'UPCOMING', statuses: ['ACCEPTED'], hint: 'Accepted — start preparing on time' },
+  { queue: 'PROCESSING', title: 'Processing', tab: 'PROCESSING', hint: 'Start preparation (the time is set here) or finish preparing' },
+  { queue: 'ONGOING', title: 'Ongoing', tab: 'ONGOING', hint: 'Prepared, on the way, recalled or waiting for pickup' },
+  { queue: 'UPCOMING', title: 'Upcoming', tab: 'UPCOMING', hint: 'Scheduled — they move to New / Processing an hour before their time' },
   { queue: 'SUPPORT', title: 'Support', tab: 'SUPPORT', hint: 'Returns, failed deliveries and refunds' },
   { queue: 'COMPLETED', title: 'Recently completed', tab: 'COMPLETED', hint: 'Return window and invoices' },
 ];
@@ -63,6 +66,10 @@ export function OrdersPage() {
   const [page, setPage] = useState(1);
   const summary = useOrderSummary(orqspaceId);
   const queryClient = useQueryClient();
+  // Live updates instead of polling: any order or delivery change in this workspace refreshes the cards.
+  useRealtimeRoom('orqspace', orqspaceId);
+  useRealtimeInvalidate(['order.updated', 'delivery.task.updated'], [orderKeys.all, ['delivery']]);
+  const live = useRealtimeConnected();
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 300);
@@ -94,7 +101,13 @@ export function OrdersPage() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-[24px] font-extrabold tracking-tight">Orders</h1>
-          <p className="text-[12.5px] text-gray-500">Accept, prepare, assign delivery and follow every order to the door.</p>
+          <p className="flex items-center gap-2 text-[12.5px] text-gray-500">
+            Accept, prepare, assign delivery and follow every order to the door.
+            <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold', live ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600')}>
+              <span aria-hidden className={cn('size-1.5 rounded-full', live ? 'bg-green-600' : 'bg-gray-400')} />
+              {live ? 'Live' : 'Reconnecting'}
+            </span>
+          </p>
         </div>
         <div className="flex w-full gap-2 sm:w-auto">
           <div className="relative flex-1 sm:w-72">
@@ -119,7 +132,7 @@ export function OrdersPage() {
         </div>
       </header>
 
-      <section aria-label="Summary" className="mt-5 grid gap-4 sm:grid-cols-3">
+      <section aria-label="Summary" className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard
           icon={<IndianRupee className="size-5" />}
           iconClass="bg-green-100 text-green-700"
@@ -147,6 +160,16 @@ export function OrdersPage() {
           foot="this month"
           loading={summary.isLoading}
           onClick={() => setTab('COMPLETED')}
+        />
+        <SummaryCard
+          icon={<TriangleAlert className="size-5" />}
+          iconClass={summary.data?.delayedOrders ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-500'}
+          label="Delayed"
+          value={summary.data?.delayedOrders ?? '—'}
+          foot="past their promised time"
+          loading={summary.isLoading}
+          onClick={() => setTab('DELAYED')}
+          danger={!!summary.data?.delayedOrders}
         />
       </section>
       {summary.error && <p className="mt-3 text-[12.5px] text-red-700">{gqlErrorMessage(summary.error)}</p>}
@@ -202,6 +225,7 @@ function SummaryCard({
   foot,
   loading,
   onClick,
+  danger,
 }: {
   icon: React.ReactNode;
   iconClass: string;
@@ -211,6 +235,7 @@ function SummaryCard({
   foot: string;
   loading: boolean;
   onClick?: () => void;
+  danger?: boolean;
 }) {
   const Tag = onClick ? 'button' : 'div';
   return (
@@ -223,7 +248,7 @@ function SummaryCard({
       </span>
       <span className="min-w-0">
         <span className="block text-[12.5px] font-medium text-gray-500">{label}</span>
-        {loading ? <span className="mt-1 block h-8 w-28 animate-pulse rounded bg-gray-100" /> : <span className="block text-[28px] font-extrabold leading-tight tabular-nums">{value}</span>}
+        {loading ? <span className="mt-1 block h-8 w-28 animate-pulse rounded bg-gray-100" /> : <span className={cn('block text-[28px] font-extrabold leading-tight tabular-nums', danger && 'text-red-600')}>{value}</span>}
         <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-gray-500">
           {change !== null && change !== undefined && (
             <span className={cn('inline-flex items-center font-semibold', change >= 0 ? 'text-green-700' : 'text-red-600')}>
@@ -261,7 +286,7 @@ function AllSections({
   onOpen: (id: string) => void;
   loadingSummary: boolean;
 }) {
-  const sectionCount = (s: (typeof SECTIONS)[number]) => (s.queue === 'UPCOMING' ? Math.max(0, count('UPCOMING') - count('NEW')) : count(s.queue));
+  const sectionCount = (s: (typeof SECTIONS)[number]) => count(s.queue);
   const visible = SECTIONS.filter((s) => sectionCount(s) > 0);
   if (loadingSummary) return <CardGrid orders={[]} loading orqspaceId={orqspaceId} onOpen={onOpen} />;
   if (visible.length === 0) {

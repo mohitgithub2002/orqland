@@ -19,3 +19,6 @@ function datePart(now = new Date()): string {
 export const generateOrderNumber = () => `ORD-${datePart()}-${randomCode(8)}`;
 export const generateTaskNumber = () => `DLV-${datePart()}-${randomCode(8)}`;
 export const generateTicketNumber = () => `SUP-${datePart()}-${randomCode(6)}`;
+export const generateBookingNumber = () => `BKG-${datePart()}-${randomCode(8)}`;
+export const generateSessionNumber = () => `SES-${datePart()}-${randomCode(6)}`;
+export const generateRentalNumber = () => `RNT-${datePart()}-${randomCode(8)}`;

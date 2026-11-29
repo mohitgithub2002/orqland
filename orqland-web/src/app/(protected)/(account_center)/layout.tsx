@@ -3,7 +3,7 @@
 // the selected section in a large panel on the right. On phones the menu collapses so Run gets the full screen.
 'use client';
 
-import { Bell, Bike, ChevronLeft, ChevronRight, Compass, Heart, Inbox, LifeBuoy, LogOut, MapPin, Package, Plus, Scale, Shield, ShieldCheck, UserCog } from 'lucide-react';
+import { Bell, Bike, ChevronLeft, ChevronRight, Compass, Heart, Inbox, LifeBuoy, LogOut, MapPin, Package, Plus, Scale, Shield, ShieldCheck, UserCog, CalendarCheck2 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { DevSwitcher } from '@/layouts/DevSwitcher';
@@ -14,6 +14,7 @@ const MENU = [
   { label: 'Manage Addresses', icon: MapPin, href: '#' },
   { label: 'Orqland Run', icon: Bike, href: '/orqland-run' },
   { label: 'My orders', icon: Package, href: '/my-orders' },
+  { label: 'My bookings', icon: CalendarCheck2, href: '/my-bookings' },
   { label: 'Verification', icon: ShieldCheck, href: '#' },
   { label: 'Security', icon: Shield, href: '#' },
   { label: 'Notifications', icon: Bell, href: '#' },
@@ -22,6 +23,7 @@ const MENU = [
 ];
 const TOP = [
   { label: 'Explore', icon: Compass, href: '/checkout-demo' },
+  { label: 'Book', icon: CalendarCheck2, href: '/book-demo' },
   { label: 'Inbox', icon: Inbox, href: '#' },
   { label: 'Wishlist', icon: Heart, href: '#' },
   { label: 'My Activity', icon: Package, href: '/my-orders' },

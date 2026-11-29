@@ -26,6 +26,7 @@ export function OrderCard(props: OrderCardProps) {
     case 'READY_FOR_FULFILMENT':
     case 'AWAITING_CUSTOMER_PICKUP':
     case 'OUT_FOR_DELIVERY':
+    case 'DELIVERY_RECALLED':
       return <OngoingCard {...props} />;
     case 'DELIVERED':
     case 'PICKED_UP':

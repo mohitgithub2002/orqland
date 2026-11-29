@@ -18,7 +18,7 @@ export const runService = {
   async home(): Promise<RunHome> {
     return (await graphqlClient.request<{ runHome: RunHome }>(Q.RUN_HOME)).runHome;
   },
-  setAvailability: (availability: 'ONLINE' | 'OFFLINE') => graphqlClient.request(Q.SET_AVAILABILITY, { availability }),
+  setAvailability: ({ availability, location }: { availability: 'ONLINE' | 'OFFLINE'; location?: Input }) => graphqlClient.request(Q.SET_AVAILABILITY, { availability, location }),
   respondInvitation: (input: Input) => graphqlClient.request(Q.RESPOND_INVITATION, { input }),
   disconnect: (input: Input) => graphqlClient.request(Q.DISCONNECT_WORKSPACE, { input }),
   withdrawDisconnect: (connectionId: string) => graphqlClient.request(Q.WITHDRAW_DISCONNECT, { connectionId }),

@@ -6,6 +6,7 @@ import { useNow } from '@/features/dashboard/common/hooks/useNow';
 import { formatKm, timeAgo } from '@/features/dashboard/common/utils/format';
 import { haversineKm } from '@/features/dashboard/common/utils/geo';
 import { useDeliveryTask, useTaskTrace } from '@/features/dashboard/delivery/hooks/useDelivery';
+import { useLiveLocations, useRealtimeRoom } from '@/features/dashboard/common/realtime/useRealtime';
 import { cn } from '@/lib/utils';
 import type { Order } from '../types/order.types';
 import { formatClock, travelMinutes } from '../utils/order-display';
@@ -20,12 +21,17 @@ const pt = (lat: number | null | undefined, lng: number | null | undefined) => (
 export function OrderLiveTracking({ order }: { order: Order }) {
   const d = order.delivery!;
   const now = useNow(5_000);
-  const task = useDeliveryTask(d.id); // refreshes every 10 s
+  // Agent GPS arrives over the socket (task room) — no polling; the map moves as each fix is received.
+  useRealtimeRoom('task', d.id);
+  const live = useLiveLocations();
+  const task = useDeliveryTask(d.id);
   const t = task.data;
   const status = t?.status ?? d.status;
   const isAgent = d.mode === 'AGENT';
   const trace = useTaskTrace(isAgent && status !== 'PENDING_ASSIGNMENT' && status !== 'OFFERED' ? d.id : null);
-  const agent = t?.agent ?? d.agent;
+  const base = t?.agent ?? d.agent;
+  const push = base ? live.get(base.userId) : undefined;
+  const agent = base && push && (!base.lastLocationAt || push.recordedAt > base.lastLocationAt) ? { ...base, lastLat: push.lat, lastLng: push.lng, lastLocationAt: push.recordedAt } : base;
   const pickup = pt(t?.pickupLat ?? d.pickupLat, t?.pickupLng ?? d.pickupLng);
   const dropoff = pt(t?.dropoffLat ?? d.dropoffLat, t?.dropoffLng ?? d.dropoffLng) ?? pt(order.deliveryAddressSnapshot?.latitude, order.deliveryAddressSnapshot?.longitude);
   const moving = MOVING.includes(status);
@@ -35,7 +41,7 @@ export function OrderLiveTracking({ order }: { order: Order }) {
   const toPickup = ['ACCEPTED', 'ARRIVING_AT_PICKUP'].includes(status);
   const target = toPickup ? pickup : dropoff;
   const km = agentPos && target ? haversineKm(agentPos, target) : null;
-  const eta = travelMinutes(km);
+  const eta = push?.etaMinutes ?? travelMinutes(km);
 
   const points: MapPoint[] = [];
   if (pickup) points.push({ id: 'pickup', kind: 'pickup', label: 'Pickup · your workspace', ...pickup });
@@ -64,7 +70,7 @@ export function OrderLiveTracking({ order }: { order: Order }) {
         <MapView
           points={points}
           plannedRoute={pickup && dropoff ? [[pickup.lat, pickup.lng], [dropoff.lat, dropoff.lng]] : undefined}
-          trace={(trace.data ?? []).map((p) => [p.lat, p.lng] as [number, number])}
+          trace={[...(trace.data ?? []).map((p) => [p.lat, p.lng] as [number, number]), ...(push && moving && push.taskId === d.id ? [[push.lat, push.lng] as [number, number]] : [])]}
           ariaLabel={`Delivery map for order ${order.orderNumber}`}
           className="h-72"
         />

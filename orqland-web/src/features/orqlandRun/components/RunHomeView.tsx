@@ -1,5 +1,5 @@
 'use client';
-
+import { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowRight, Bell, Building2, Inbox } from 'lucide-react';
 import { MapView, type MapPoint } from '@/components/ui/map-view';
 import { ErrorNote } from '@/components/ui/panel';
@@ -120,7 +120,35 @@ function AttentionRow({ icon: Icon, text, action, onClick }: { icon: React.Compo
 function AvailabilityCard({ home, tracking }: { home: RunViewProps['home']; tracking: Tracking }) {
   const p = home.profile;
   const setAvailability = useRunAction('setAvailability');
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
   const online = p.availability !== 'OFFLINE';
+  /** GPS must be on to go active: read a fresh fix first and send it with the request; block if location is off. */
+  const goOnline = async () => {
+    setGpsError(null);
+    setLocating(true);
+    try {
+      const pos = await currentPosition();
+      setAvailability.mutate({
+        availability: 'ONLINE',
+        location: { lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)), accuracyM: pos.coords.accuracy ?? undefined, recordedAt: new Date(pos.timestamp).toISOString() },
+      });
+    } catch (error) {
+      setGpsError(error instanceof GeolocationPositionError && error.code === error.PERMISSION_DENIED
+        ? 'Location is off for Orqland Run. Allow location in your browser or phone settings, then go online.'
+        : 'We could not get your GPS position. Turn on location (high accuracy) and try again.');
+    } finally {
+      setLocating(false);
+    }
+  };
+  // Location switched off while online without a delivery: go offline so no offers are sent to an untrackable agent.
+  useEffect(() => {
+    if (p.availability === 'ONLINE' && tracking.state === 'denied') {
+      setGpsError('Location was turned off, so you are offline. Turn it back on to receive deliveries.');
+      setAvailability.mutate({ availability: 'OFFLINE' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tracking.state, p.availability]);
   const blocked = !p.eligibleForAssignments && !online;
   const busy = p.availability === 'BUSY';
   const subtitle = busy
@@ -149,8 +177,8 @@ function AvailabilityCard({ home, tracking }: { home: RunViewProps['home']; trac
         <Switch
           aria-label={online ? 'Go offline' : 'Go online'}
           checked={online}
-          disabled={setAvailability.isPending || blocked || busy}
-          onCheckedChange={(next) => setAvailability.mutate(next ? 'ONLINE' : 'OFFLINE')}
+          disabled={setAvailability.isPending || locating || blocked || busy}
+          onCheckedChange={(next) => (next ? void goOnline() : setAvailability.mutate({ availability: 'OFFLINE' }))}
           className={cn('h-8 w-14 [&>span]:size-7 [&>span]:data-[state=checked]:translate-x-6', online && 'data-[state=checked]:bg-success')}
         />
       </div>
@@ -163,6 +191,9 @@ function AvailabilityCard({ home, tracking }: { home: RunViewProps['home']; trac
               : 'Starting location sharing…'}
         </p>
       )}
+      {!online && !blocked && !gpsError && <p className="mt-3 text-[11.5px] text-muted-foreground">Location (GPS) must be on to go online.</p>}
+      {locating && <p className="mt-3 text-[12px]" role="status">Checking your location…</p>}
+      {gpsError && <ErrorNote className="mt-3 bg-card text-foreground" message={gpsError} />}
       {setAvailability.error && <ErrorNote className="mt-3 bg-card text-foreground" message={gqlErrorMessage(setAvailability.error)} />}
     </RunCard>
   );
@@ -193,4 +224,11 @@ function ActiveJobCard({ task: t, tracking, onOpen }: { task: DeliveryTask; trac
       </div>
     </RunCard>
   );
+}
+
+function currentPosition(): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return reject(new Error('Geolocation unavailable'));
+    navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, maximumAge: 30_000, timeout: 15_000 });
+  });
 }

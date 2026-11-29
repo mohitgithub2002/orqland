@@ -38,6 +38,8 @@ export const orderStatusEnum = pgEnum('order_status', [
   'AWAITING_CUSTOMER_PICKUP',
   'OUT_FOR_DELIVERY',
   'DELIVERY_FAILED',
+  /** The workspace recalled a live delivery; the agent is bringing the goods back (then reassign or cancel). */
+  'DELIVERY_RECALLED',
   'DELIVERED',
   'PICKED_UP',
   'CANCELLED',
@@ -114,6 +116,21 @@ export type AddressSnapshot = {
 
 export type CancelRequestStatus = 'REQUESTED' | 'APPROVED' | 'DECLINED';
 
+/** How the total fulfilment time of an order was estimated when preparation started (PDF §3). */
+export type FulfilmentEstimate = {
+  preparationMinutes: number;
+  /** 0 for pickup orders: delivery-related time is excluded. */
+  assignmentMinutes: number;
+  handoverMinutes: number;
+  travelMinutes: number;
+  distanceKm: number | null;
+  /** MAPBOX = Mapbox Directions; ESTIMATE = straight line × road factor at city speed; NONE = pickup. */
+  routeSource: 'MAPBOX' | 'ESTIMATE' | 'NONE';
+  totalMinutes: number;
+};
+
+export type PickupVerificationMethod = 'OTP' | 'ORDER_REFERENCE';
+
 export const orders = pgTable(
   'orders',
   {
@@ -153,6 +170,24 @@ export const orders = pgTable(
     cancelRequestResolution: text('cancel_request_resolution'),
     /** Pickup date agreed for a requested return. */
     returnPickupDate: date('return_pickup_date'),
+    // ── Lifecycle timing (Order lifecycle PDF: scheduling, total fulfilment time, delay, stage timestamps) ──
+    /** Accepting a scheduled order confirms the requested date and time ("Schedule confirmation"). */
+    scheduleConfirmedAt: timestamp('schedule_confirmed_at', { withTimezone: true }),
+    /** When a scheduled order left Upcoming (1 hour before the scheduled time). Set by OrderScheduleJob. */
+    scheduleWindowOpenedAt: timestamp('schedule_window_opened_at', { withTimezone: true }),
+    /** Promised completion: the scheduled time, or preparation + assignment + handover + travel from Start Preparation. */
+    expectedCompletionAt: timestamp('expected_completion_at', { withTimezone: true }),
+    fulfilmentEstimate: jsonb('fulfilment_estimate').$type<FulfilmentEstimate>(),
+    /** Agent accepted the delivery, or own staff was assigned. */
+    agentAssignedAt: timestamp('agent_assigned_at', { withTimezone: true }),
+    /** Pickup orders: the customer said they have arrived ("Customer arrival / pickup initiated"). */
+    customerArrivedAt: timestamp('customer_arrived_at', { withTimezone: true }),
+    pickupVerifiedAt: timestamp('pickup_verified_at', { withTimezone: true }),
+    pickupVerificationMethod: varchar('pickup_verification_method', { length: 16 }).$type<PickupVerificationMethod>(),
+    /** A live delivery recalled by the workspace: the goods come back before it is reassigned or cancelled. */
+    deliveryRecalledAt: timestamp('delivery_recalled_at', { withTimezone: true }),
+    recallReason: text('recall_reason'),
+    returnedToWorkspaceAt: timestamp('returned_to_workspace_at', { withTimezone: true }),
     idempotencyKey: varchar('idempotency_key', { length: 64 }).notNull(),
     rejectionReason: text('rejection_reason'),
     cancellationReason: text('cancellation_reason'),
@@ -173,11 +208,13 @@ export const orders = pgTable(
     index('orders_orqspace_status_created_idx').on(t.orqspaceId, t.orderStatus, t.createdAt.desc()),
     index('orders_customer_created_idx').on(t.customerId, t.createdAt.desc()),
     index('orders_checkout_idx').on(t.checkoutId),
+    index('orders_scheduled_idx').on(t.orqspaceId, t.scheduledFor).where(sql`${t.scheduledFor} IS NOT NULL`),
     check(
       'orders_total_consistency_chk',
       sql`${t.totalAmount} = ${t.subtotalBase} + ${t.totalGst} + ${t.deliveryFee} - ${t.discountTotal}`,
     ),
     check('orders_cancel_request_status_chk', sql`${t.cancelRequestStatus} IS NULL OR ${t.cancelRequestStatus} IN ('REQUESTED', 'APPROVED', 'DECLINED')`),
+    check('orders_pickup_verification_chk', sql`${t.pickupVerificationMethod} IS NULL OR ${t.pickupVerificationMethod} IN ('OTP', 'ORDER_REFERENCE')`),
     check('orders_preparation_minutes_chk', sql`${t.preparationMinutes} IS NULL OR ${t.preparationMinutes} BETWEEN 1 AND 480`),
     check('orders_amounts_non_negative_chk', sql`${t.totalAmount} >= 0 AND ${t.deliveryFee} >= 0`),
     check(
@@ -296,5 +333,55 @@ export const orderPayments = pgTable(
       .on(t.provider, t.providerReference)
       .where(sql`${t.providerReference} IS NOT NULL`),
     check('order_payments_amount_chk', sql`${t.amount} > 0`),
+  ],
+);
+
+/**
+ * Default preparation time per product (PDF: "Set a configurable default preparation time for every product.
+ * Allow sellers to modify"). Module-owned, keyed by the existing listing — orq_listings is never altered.
+ */
+export const listingPreparationTimes = pgTable(
+  'listing_preparation_times',
+  {
+    listingId: uuid('listing_id')
+      .primaryKey()
+      .references(() => orqListings.id, { onDelete: 'cascade' }),
+    orqspaceId: uuid('orqspace_id')
+      .notNull()
+      .references(() => orqspaces.id, { onDelete: 'cascade' }),
+    preparationMinutes: smallint('preparation_minutes').notNull(),
+    updatedByUserId: uuid('updated_by_user_id').references(() => orqUsers.id, { onDelete: 'set null' }),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('listing_preparation_times_orqspace_idx').on(t.orqspaceId),
+    check('listing_preparation_times_minutes_chk', sql`${t.preparationMinutes} BETWEEN 1 AND 480`),
+  ],
+);
+
+/**
+ * Delegated workspace administrators (besides orqspaces.owner_id). Used by assertWorkspaceAccess.
+ * History is kept: removing an admin sets removed_at; only one live row per (workspace, user).
+ */
+export const orqspaceAdmins = pgTable(
+  'orqspace_admins',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orqspaceId: uuid('orqspace_id')
+      .notNull()
+      .references(() => orqspaces.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => orqUsers.id, { onDelete: 'cascade' }),
+    addedByUserId: uuid('added_by_user_id').references(() => orqUsers.id, { onDelete: 'set null' }),
+    removedByUserId: uuid('removed_by_user_id').references(() => orqUsers.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('orqspace_admins_live_uq')
+      .on(t.orqspaceId, t.userId)
+      .where(sql`${t.removedAt} IS NULL`),
+    index('orqspace_admins_user_idx').on(t.userId),
   ],
 );

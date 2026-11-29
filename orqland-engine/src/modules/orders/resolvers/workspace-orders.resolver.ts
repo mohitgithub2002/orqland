@@ -5,6 +5,10 @@ import { GqlAuthGuard } from '@/core/guards/gql-auth.guard';
 import {
   AcceptOrderInput,
   ApproveRefundInput,
+  ConfirmCustomerPickupInput,
+  RemoveWorkspaceAdminInput,
+  SetPreparationTimeInput,
+  WorkspaceAdminInput,
   ExtendPreparationInput,
   MarkOrderReturnedInput,
   OrderActionInput,
@@ -15,8 +19,11 @@ import {
 } from '../dto/inputs/order-action.inputs';
 import { OrqspaceOrdersFilterInput } from '../dto/inputs/orqspace-orders-filter.input';
 import { OrderPageType, OrderStatusCountType, OrderSummaryType, OrderType } from '../dto/types/order.type';
+import { ProductPreparationTimeType, WorkspaceAdminType } from '../dto/types/workspace.type';
 import { OrderActionsService } from '../services/lifecycle/order-actions.service';
 import { OrdersQueryService } from '../services/orders-query.service';
+import { PreparationTimesService } from '../services/shared/preparation-times.service';
+import { WorkspaceAdminsService } from '../services/shared/workspace-admins.service';
 
 /** Order Management page (workspace dashboard). */
 @Resolver(() => OrderType)
@@ -25,7 +32,36 @@ export class WorkspaceOrdersResolver {
   constructor(
     private readonly query: OrdersQueryService,
     private readonly actions: OrderActionsService,
+    private readonly preparationTimes: PreparationTimesService,
+    private readonly admins: WorkspaceAdminsService,
   ) {}
+
+  /** Products with their default preparation time (Start Preparation suggests the longest one in the order). */
+  @Query(() => [ProductPreparationTimeType])
+  orqspacePreparationTimes(@CurrentUser() user: AuthUser, @Args('orqspaceId', { type: () => ID }) orqspaceId: string) {
+    return this.preparationTimes.list(user, orqspaceId);
+  }
+
+  @Mutation(() => [ProductPreparationTimeType])
+  setProductPreparationTime(@CurrentUser() user: AuthUser, @Args('input') input: SetPreparationTimeInput) {
+    return this.preparationTimes.set(user, input);
+  }
+
+  /** The owner and the delegated administrators of a workspace. */
+  @Query(() => [WorkspaceAdminType])
+  workspaceAdmins(@CurrentUser() user: AuthUser, @Args('orqspaceId', { type: () => ID }) orqspaceId: string) {
+    return this.admins.list(user, orqspaceId);
+  }
+
+  @Mutation(() => [WorkspaceAdminType])
+  addWorkspaceAdmin(@CurrentUser() user: AuthUser, @Args('input') input: WorkspaceAdminInput) {
+    return this.admins.add(user, input);
+  }
+
+  @Mutation(() => [WorkspaceAdminType])
+  removeWorkspaceAdmin(@CurrentUser() user: AuthUser, @Args('input') input: RemoveWorkspaceAdminInput) {
+    return this.admins.remove(user, input);
+  }
 
   @Query(() => OrderPageType)
   orqspaceOrders(@CurrentUser() user: AuthUser, @Args('filter') filter: OrqspaceOrdersFilterInput) {
@@ -100,7 +136,7 @@ export class WorkspaceOrdersResolver {
   }
 
   @Mutation(() => OrderType)
-  confirmCustomerPickup(@CurrentUser() user: AuthUser, @Args('input') input: OrderActionInput) {
+  confirmCustomerPickup(@CurrentUser() user: AuthUser, @Args('input') input: ConfirmCustomerPickupInput) {
     return this.actions.confirmCustomerPickup(user, input);
   }
 

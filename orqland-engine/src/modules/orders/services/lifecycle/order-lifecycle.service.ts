@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '@/infrastructure/database/drizzle.module';
 import {
@@ -9,6 +9,8 @@ import {
   type OrderStatus,
 } from '@/infrastructure/database/schema';
 import type { DbExecutor, DbTx } from '@/core/utils/db-executor';
+import { RealtimeEventsService } from '@/modules/realtime/realtime-events.service';
+import { room } from '@/modules/realtime/realtime.types';
 import { canTransition, STOCK_RELEASABLE_STATUSES } from '../../helpers/order-state-machine';
 import { AuditService } from '../shared/audit.service';
 import { OrderInventoryService } from './order-inventory.service';
@@ -40,19 +42,53 @@ export type BeforeCancelHook = (tx: DbTx, order: OrderRow, actor: OrderActor) =>
 /** Runs after a transition is written (inside the same transaction), e.g. to notify an assigned agent. */
 export type AfterTransitionHook = (tx: DbTx, order: OrderRow, from: OrderStatus, actor: OrderActor) => Promise<void>;
 
-const REASON_REQUIRED: OrderStatus[] = ['REJECTED', 'CANCELLED', 'RETURNED'];
+/** Something the workspace or customer should be told about. The Delivery module stores and pushes it. */
+export interface OrderNotice {
+  orqspaceId: string;
+  orderId: string;
+  /** WORKSPACE = owner + workspace admins; CUSTOMER = the order's customer. */
+  audience: 'WORKSPACE' | 'CUSTOMER';
+  customerId?: string;
+  type: 'ORDER_SCHEDULE_DUE' | 'ORDER_CUSTOMER_ARRIVED' | 'ORDER_READY_FOR_COLLECTION' | 'ORDER_CANCELLED' | 'ORDER_DELIVERY_RECALLED' | 'ORDER_RETURNED_TO_WORKSPACE';
+  title: string;
+  body: string;
+}
+
+export type NoticeHook = (notice: OrderNotice) => Promise<void>;
+
+const REASON_REQUIRED: OrderStatus[] = ['REJECTED', 'CANCELLED', 'RETURNED', 'DELIVERY_RECALLED'];
 
 @Injectable()
 export class OrderLifecycleService {
   private readonly beforeCancelHooks: BeforeCancelHook[] = [];
   private readonly afterTransitionHooks: AfterTransitionHook[] = [];
+  private readonly noticeHooks: NoticeHook[] = [];
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly inventory: OrderInventoryService,
     private readonly payments: OrderPaymentsService,
     private readonly audit: AuditService,
+    @Optional() private readonly realtime?: RealtimeEventsService,
   ) {}
+
+  onNotice(hook: NoticeHook): void {
+    this.noticeHooks.push(hook);
+  }
+
+  /** Sends a notice through the registered channels; never throws. */
+  async notice(notice: OrderNotice): Promise<void> {
+    for (const hook of this.noticeHooks) await hook(notice).catch(() => undefined);
+  }
+
+  /** Tells subscribed clients (workspace dashboard, customer, order view) that the order changed. */
+  publishChanged(order: Pick<OrderRow, 'id' | 'orqspaceId' | 'customerId' | 'orderStatus'>): void {
+    this.realtime?.publish({
+      event: 'order.updated',
+      rooms: [room('orqspace', order.orqspaceId), room('order', order.id), room('user', order.customerId)],
+      payload: { orderId: order.id, orqspaceId: order.orqspaceId, status: order.orderStatus },
+    });
+  }
 
   onBeforeCancel(hook: BeforeCancelHook): void {
     this.beforeCancelHooks.push(hook);
@@ -64,6 +100,23 @@ export class OrderLifecycleService {
 
   /** Validates and applies one status transition, with side effects and history, atomically. */
   async transition(req: TransitionRequest, exec: DbExecutor = this.db): Promise<OrderRow> {
+    const updated = await this.transitionInTx(req, exec);
+    this.publishChanged(updated);
+    if (updated.orderStatus === 'CANCELLED' && req.actor.role !== 'CUSTOMER') {
+      await this.notice({
+        orqspaceId: updated.orqspaceId,
+        orderId: updated.id,
+        audience: 'CUSTOMER',
+        customerId: updated.customerId,
+        type: 'ORDER_CANCELLED',
+        title: `Order ${updated.orderNumber} was cancelled`,
+        body: updated.cancellationReason ?? 'The shop cancelled your order.',
+      });
+    }
+    return updated;
+  }
+
+  private async transitionInTx(req: TransitionRequest, exec: DbExecutor): Promise<OrderRow> {
     return exec.transaction(async (tx) => {
       const order = await this.lockOrder(tx, req.orderId);
       const from = order.orderStatus;
@@ -140,14 +193,17 @@ export class OrderLifecycleService {
     const now = new Date();
     switch (req.to) {
       case 'ACCEPTED':
-        return { acceptedAt: now };
+        // Accepting a scheduled order confirms its requested date and time.
+        return order.scheduledFor ? { acceptedAt: now, scheduleConfirmedAt: now } : { acceptedAt: now };
       case 'PREPARING':
         return { preparingAt: now };
       case 'READY_FOR_FULFILMENT':
         // Re-opening after a failed delivery clears the previous method so the workspace chooses again.
-        return order.orderStatus === 'DELIVERY_FAILED' || order.orderStatus === 'AWAITING_CUSTOMER_PICKUP'
-          ? { fulfilmentMethod: null }
+        return order.orderStatus === 'DELIVERY_FAILED' || order.orderStatus === 'AWAITING_CUSTOMER_PICKUP' || order.orderStatus === 'DELIVERY_RECALLED'
+          ? { fulfilmentMethod: null, agentAssignedAt: null }
           : { readyAt: now };
+      case 'DELIVERY_RECALLED':
+        return { deliveryRecalledAt: now, recallReason: req.reason ?? null, returnedToWorkspaceAt: null };
       case 'AWAITING_CUSTOMER_PICKUP':
         return { fulfilmentMethod: 'PICKUP' };
       case 'OUT_FOR_DELIVERY':

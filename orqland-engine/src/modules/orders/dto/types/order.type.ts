@@ -9,8 +9,10 @@ import type {
   OrderRequestedFulfilment,
   OrderStatus,
 } from '@/infrastructure/database/schema';
+import type { OrderDeliveryType } from '../../helpers/order-stages';
 import {
   ActorRoleGql,
+  OrderDeliveryTypeGql,
   OrderFulfilmentMethodGql,
   OrderPaymentKindGql,
   OrderPaymentMethodGql,
@@ -88,6 +90,28 @@ export class OrderPaymentType {
   @Field() occurredAt: Date;
 }
 
+@ObjectType('FulfilmentEstimate')
+export class FulfilmentEstimateType {
+  @Field(() => Int) preparationMinutes: number;
+  @Field(() => Int) assignmentMinutes: number;
+  @Field(() => Int) handoverMinutes: number;
+  @Field(() => Int) travelMinutes: number;
+  @Field(() => Float, { nullable: true }) distanceKm: number | null;
+  /** MAPBOX | ESTIMATE | NONE (pickup) */
+  @Field() routeSource: string;
+  @Field(() => Int) totalMinutes: number;
+}
+
+@ObjectType('OrderStage')
+export class OrderStageType {
+  @Field() key: string;
+  @Field() label: string;
+  @Field(() => String, { nullable: true }) description: string | null;
+  @Field(() => Date, { nullable: true }) at: Date | null;
+  /** DONE | CURRENT | PENDING */
+  @Field() state: string;
+}
+
 @ObjectType('Order')
 export class OrderType {
   @Field(() => ID) id: string;
@@ -131,6 +155,33 @@ export class OrderType {
   @Field(() => String, { nullable: true }) cancelRequestResolution: string | null;
   /** Agreed pickup date for a requested return (YYYY-MM-DD). */
   @Field(() => String, { nullable: true }) returnPickupDate: string | null;
+  /** STANDARD_DELIVERY | SCHEDULED_DELIVERY | PICKUP | SCHEDULED_PICKUP */
+  @Field(() => OrderDeliveryTypeGql) deliveryType: OrderDeliveryType;
+  /** Workspace timezone (IANA) — scheduling and delays are shown in it. */
+  @Field() timezone: string;
+  @Field(() => Date, { nullable: true }) scheduleConfirmedAt: Date | null;
+  /** When a scheduled order leaves Upcoming (scheduled time − ORDER_SCHEDULE_LEAD_MINUTES). */
+  @Field(() => Date, { nullable: true }) scheduleWindowOpensAt?: Date | null;
+  @Field(() => Date, { nullable: true }) scheduleWindowOpenedAt: Date | null;
+  /** The promised completion time the order is measured against. */
+  @Field(() => Date, { nullable: true }) expectedCompletionAt: Date | null;
+  @Field(() => FulfilmentEstimateType, { nullable: true }) fulfilmentEstimate: FulfilmentEstimateType | null;
+  /** Minutes left until the promised time (null when not applicable or already late). */
+  @Field(() => Int, { nullable: true }) remainingMinutes?: number | null;
+  /** "Delayed by X minutes" — grows until completion, then frozen. */
+  @Field(() => Int) delayMinutes?: number;
+  @Field() isDelayed?: boolean;
+  /** Start Preparation pre-selects this (longest per-product time, else the workspace default). */
+  @Field(() => Int) suggestedPreparationMinutes?: number;
+  @Field(() => Date, { nullable: true }) agentAssignedAt: Date | null;
+  @Field(() => Date, { nullable: true }) customerArrivedAt: Date | null;
+  @Field(() => Date, { nullable: true }) pickupVerifiedAt: Date | null;
+  /** OTP | ORDER_REFERENCE */
+  @Field(() => String, { nullable: true }) pickupVerificationMethod: string | null;
+  @Field(() => Date, { nullable: true }) deliveryRecalledAt: Date | null;
+  @Field(() => String, { nullable: true }) recallReason: string | null;
+  /** A recalled order can be reassigned or cancelled once this is set. */
+  @Field(() => Date, { nullable: true }) returnedToWorkspaceAt: Date | null;
   /** Returns can be requested until this time (null = no limit / not delivered yet). */
   @Field(() => Date, { nullable: true }) returnWindowEndsAt?: Date | null;
   /** Successful payments minus refunds — what a refund would return. */
@@ -187,6 +238,9 @@ export class OrderSummaryType {
   @Field(() => Float, { nullable: true }) totalSalesChangePercent: number | null;
   @Field(() => Int) ongoingOrders: number;
   @Field(() => Int) newOrdersToday: number;
+  /** Orders still being fulfilled past their promised time. */
+  @Field(() => Int) delayedOrders: number;
+  @Field() timezone: string;
   @Field(() => Int) completedOrders: number;
   @Field(() => Float, { nullable: true }) completedChangePercent: number | null;
   @Field(() => [OrderQueueCountType]) tabs: OrderQueueCountType[];

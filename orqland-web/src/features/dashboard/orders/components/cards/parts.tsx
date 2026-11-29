@@ -3,7 +3,8 @@
 import { cn } from '@/lib/utils';
 import { formatMoney } from '@/features/dashboard/common/utils/format';
 import type { Order } from '../../types/order.types';
-import { addressLine1, addressLine2, paymentLabel } from '../../utils/order-display';
+import { addressLine1, addressLine2, deliveryTypeLabel, paymentLabel } from '../../utils/order-display';
+import { TimingBadge } from './TimingBadge';
 
 /** Two-column order card from the design: status & product on the left, customer & actions on the right. */
 export function SplitCard({ left, right, className, urgent, label }: { left: React.ReactNode; right: React.ReactNode; className?: string; urgent?: 'low' | 'overdue' | null; label: string }) {
@@ -45,15 +46,17 @@ export function OrderCardFrame({
   return (
     <SplitCard
       label={`Order ${order.orderNumber}`}
-      urgent={urgent}
+      urgent={urgent ?? (order.isDelayed ? 'overdue' : null)}
       left={
         <>
           {heading}
+          <TimingBadge order={order} className="-mt-2 self-start" />
           <ProductBlock order={order} />
           <Facts>
             <Fact label="Quantity">{order.items.reduce((n, i) => n + i.quantity, 0)}</Fact>
             <Fact label="Cost">{formatMoney(order.totalAmount)}</Fact>
           </Facts>
+          <p className="-mt-2 text-[11.5px] font-medium text-gray-500">{deliveryTypeLabel(order)}</p>
           {leftExtra}
           <DestinationBlock order={order} />
         </>

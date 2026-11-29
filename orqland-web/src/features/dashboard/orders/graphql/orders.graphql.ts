@@ -4,7 +4,7 @@ const ADDRESS = `recipientName recipientPhone doorNo street landmark city state 
 const AGENT = `userId orqUserId displayName avatar phone availability vehicleNumberMasked lastLat lastLng lastLocationAt`;
 const DELIVERY = `
   id taskNumber status mode needsAttention attentionReason codAmount requiresOtp selfStaffName selfStaffPhone
-  estimatedDistanceKm pickupLat pickupLng dropoffLat dropoffLng acceptedAt pickedUpAt createdAt
+  estimatedDistanceKm estimatedDurationMinutes pickupLat pickupLng dropoffLat dropoffLng acceptedAt pickedUpAt createdAt recalledAt recallReason returnedAt attemptNo
   agent { ${AGENT} }
   currentOffer { id agentUserId agentName expiresAt }
 `;
@@ -16,6 +16,9 @@ export const ORDER_FIELDS = `
   customerNote rejectionReason cancellationReason
   createdAt acceptedAt preparingAt readyAt dispatchedAt deliveredAt completedAt cancelledAt
   scheduledFor preparationMinutes preparationDueAt
+  deliveryType timezone scheduleConfirmedAt scheduleWindowOpensAt scheduleWindowOpenedAt expectedCompletionAt remainingMinutes delayMinutes isDelayed
+  suggestedPreparationMinutes agentAssignedAt customerArrivedAt pickupVerifiedAt pickupVerificationMethod deliveryRecalledAt recallReason returnedToWorkspaceAt
+  fulfilmentEstimate { preparationMinutes assignmentMinutes handoverMinutes travelMinutes distanceKm routeSource totalMinutes }
   cancelRequestStatus cancelRequestedAt cancelRequestReason cancelRequestResolution
   returnPickupDate returnWindowEndsAt distanceFromPickupKm amountPaid
   buyerSnapshot { name phone email orqUserId }
@@ -26,7 +29,7 @@ export const ORDER_FIELDS = `
   delivery { ${DELIVERY} }
 `;
 
-const ORDER_DETAIL_FIELDS = `${ORDER_FIELDS} checkoutId payments { id kind method status amount provider providerReference occurredAt }`;
+const ORDER_DETAIL_FIELDS = `${ORDER_FIELDS} checkoutId payments { id kind method status amount provider providerReference occurredAt } stages { key label description at state }`;
 
 export const ORQSPACE_ORDERS_QUERY = gql`
   query OrqspaceOrders($filter: OrqspaceOrdersFilterInput!) {
@@ -37,7 +40,7 @@ export const ORQSPACE_ORDERS_QUERY = gql`
 export const ORQSPACE_ORDER_SUMMARY_QUERY = gql`
   query OrqspaceOrderSummary($orqspaceId: ID!) {
     orqspaceOrderSummary(orqspaceId: $orqspaceId) {
-      totalSales totalSalesChangePercent ongoingOrders newOrdersToday completedOrders completedChangePercent
+      totalSales totalSalesChangePercent ongoingOrders newOrdersToday completedOrders completedChangePercent delayedOrders timezone
       tabs { queue count }
     }
   }
@@ -71,7 +74,7 @@ export const ORDER_ACTION_MUTATIONS = {
   extendOrderPreparation: actionMutation('extendOrderPreparation', 'ExtendPreparationInput'),
   markOrderReady: actionMutation('markOrderReady', 'OrderActionInput'),
   markOrderAwaitingPickup: actionMutation('markOrderAwaitingPickup', 'OrderActionInput'),
-  confirmCustomerPickup: actionMutation('confirmCustomerPickup', 'OrderActionInput'),
+  confirmCustomerPickup: actionMutation('confirmCustomerPickup', 'ConfirmCustomerPickupInput'),
   reopenOrderForFulfilment: actionMutation('reopenOrderForFulfilment', 'OrderActionInput'),
   rejectOrder: actionMutation('rejectOrder', 'OrderReasonInput'),
   cancelOrderByWorkspace: actionMutation('cancelOrderByWorkspace', 'OrderReasonInput'),
@@ -85,3 +88,14 @@ export const ORDER_ACTION_MUTATIONS = {
 } as const;
 
 export type OrderActionName = keyof typeof ORDER_ACTION_MUTATIONS;
+
+export const PREPARATION_TIMES_QUERY = gql`
+  query OrqspacePreparationTimes($orqspaceId: ID!) { orqspacePreparationTimes(orqspaceId: $orqspaceId) { listingId title imageUrl preparationMinutes effectiveMinutes } }
+`;
+export const SET_PREPARATION_TIME = gql`
+  mutation SetProductPreparationTime($input: SetPreparationTimeInput!) { setProductPreparationTime(input: $input) { listingId title imageUrl preparationMinutes effectiveMinutes } }
+`;
+const ADMIN = `userId orqUserId displayName phone role addedAt`;
+export const WORKSPACE_ADMINS_QUERY = gql`query WorkspaceAdmins($orqspaceId: ID!) { workspaceAdmins(orqspaceId: $orqspaceId) { ${ADMIN} } }`;
+export const ADD_WORKSPACE_ADMIN = gql`mutation AddWorkspaceAdmin($input: WorkspaceAdminInput!) { addWorkspaceAdmin(input: $input) { ${ADMIN} } }`;
+export const REMOVE_WORKSPACE_ADMIN = gql`mutation RemoveWorkspaceAdmin($input: RemoveWorkspaceAdminInput!) { removeWorkspaceAdmin(input: $input) { ${ADMIN} } }`;

@@ -42,6 +42,8 @@ export const deliveryConfig = {
   locationRetentionDays: num('DELIVERY_LOCATION_RETENTION_DAYS', 90),
   minPingIntervalSeconds: num('DELIVERY_MIN_PING_INTERVAL_SECONDS', 5),
   staleLocationSeconds: num('DELIVERY_STALE_LOCATION_SECONDS', 120),
+  /** ONLINE agents (without a delivery) whose location has not updated for this long are set OFFLINE. */
+  gpsOfflineAfterMinutes: num('DELIVERY_GPS_OFFLINE_AFTER_MINUTES', 10),
   maxPingAccuracyMeters: num('DELIVERY_MAX_PING_ACCURACY_M', 100),
   /** Billable km defaults to min(measured, estimated × this factor) when both exist. */
   measuredDistanceCapFactor: num('DELIVERY_MEASURED_DISTANCE_CAP', 1.5),
@@ -76,9 +78,17 @@ export const deliveryConfig = {
   },
 
   uploads: {
-    /** Local encrypted storage for the standalone build; swap DeliveryFileStorage for GCP storage on merge. */
-    dir: process.env.DELIVERY_UPLOAD_DIR ?? '.data/delivery-uploads',
     maxBytes: num('DELIVERY_UPLOAD_MAX_BYTES', 8 * 1024 * 1024),
+  },
+
+  /** Firebase Cloud Storage for delivery documents (licence / RC images, proof photos, COD proof, attachments, invoices). */
+  storage: {
+    /** e.g. orqland-prod.firebasestorage.app — read lazily so the app boots without it. */
+    bucket: () => process.env.FIREBASE_STORAGE_BUCKET || null,
+    /** Object name prefix inside the bucket. */
+    prefix: (process.env.FIREBASE_STORAGE_PREFIX ?? 'orqland/delivery-files/').replace(/^\/+/, ''),
+    /** Encrypt bytes with DA_ENCRYPTION_KEY before upload (default on). */
+    encrypt: process.env.FIREBASE_STORAGE_ENCRYPT !== 'false',
   },
 };
 

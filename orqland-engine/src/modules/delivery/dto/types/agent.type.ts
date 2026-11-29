@@ -76,6 +76,9 @@ export class DeliveryAgentSummaryType {
   @Field() vehicleNumberMasked: string;
   @Field() kycValid: boolean;
   @Field(() => Int) activeTaskCount: number;
+  @Field(() => Int) maxConcurrentTasks: number;
+  /** Already on as many active deliveries as they can take — cannot be selected for a new one. */
+  @Field() atCapacity: boolean;
   @Field(() => Number, { nullable: true }) lastLat: number | null;
   @Field(() => Number, { nullable: true }) lastLng: number | null;
   @Field(() => Date, { nullable: true }) lastLocationAt: Date | null;

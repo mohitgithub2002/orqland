@@ -23,7 +23,8 @@ export const RUN_HOME = gql`query RunHome {
   }
 }`;
 
-export const SET_AVAILABILITY = gql`mutation SetMyAvailability($availability: AgentAvailabilityChoice!) { setMyAvailability(availability: $availability) { availability } }`;
+/** Going ONLINE sends the device's current GPS fix — location must be on. */
+export const SET_AVAILABILITY = gql`mutation SetMyAvailability($availability: AgentAvailabilityChoice!, $location: AvailabilityLocationInput) { setMyAvailability(availability: $availability, location: $location) { availability } }`;
 export const RESPOND_INVITATION = gql`mutation RespondToDeliveryInvitation($input: RespondToInvitationInput!) { respondToDeliveryInvitation(input: $input) { id status } }`;
 export const DISCONNECT_WORKSPACE = gql`mutation DisconnectFromWorkspace($input: ConnectionReasonInput!) { disconnectFromWorkspace(input: $input) { id status disconnectRequestStatus } }`;
 export const WITHDRAW_DISCONNECT = gql`mutation WithdrawWorkspaceDisconnectRequest($connectionId: ID!) { withdrawWorkspaceDisconnectRequest(connectionId: $connectionId) { id status disconnectRequestStatus } }`;

@@ -16,6 +16,7 @@ import { gqlErrorMessage } from '@/features/dashboard/common/utils/gqlError';
 import { metaOf, TASK_STATUS } from '@/features/dashboard/common/utils/status';
 import { cn } from '@/lib/utils';
 import { useDeliveryTask, useDeliveryTasks, useLiveDeliveries, useTaskTrace } from '../hooks/useDelivery';
+import { useLiveLocations, type LiveLocation } from '@/features/dashboard/common/realtime/useRealtime';
 import { TERMINAL, type DeliveryTask } from '../types/delivery.types';
 import { OfferCountdown } from './OfferCountdown';
 import { TaskActions } from './TaskActions';
@@ -31,11 +32,13 @@ export function LiveMonitor({ orqspaceId, selectedId, onSelect }: { orqspaceId: 
   const now = useNow(10_000);
   const selected = useDeliveryTask(selectedId || null);
   const trace = useTaskTrace(selectedId || null);
+  // Agent GPS pushed over the socket moves the markers between refetches.
+  const pushed = useLiveLocations();
 
   if (live.isError) return <ErrorNote message={gqlErrorMessage(live.error)} onRetry={() => void live.refetch()} />;
   if (!live.data) return <Skeleton className="h-[560px] w-full" />;
-  const tasks = live.data;
-  const focus = selected.data && selectedId ? selected.data : null;
+  const tasks = live.data.map((t) => withLive(t, pushed));
+  const focus = selected.data && selectedId ? withLive(selected.data, pushed) : null;
 
   const points: MapPoint[] = focus ? pointsFor(focus, now, true) : tasks.flatMap((t) => pointsFor(t, now, false));
   const dedup = [...new Map(points.map((p) => [p.id, p])).values()];
@@ -101,6 +104,13 @@ export function LiveMonitor({ orqspaceId, selectedId, onSelect }: { orqspaceId: 
       </div>
     </div>
   );
+}
+
+/** Newest known position: the pushed GPS fix when it is newer than the one the query returned. */
+function withLive(t: DeliveryTask, pushed: Map<string, LiveLocation>): DeliveryTask {
+  const p = t.agent ? pushed.get(t.agent.userId) : undefined;
+  if (!t.agent || !p || (t.agent.lastLocationAt && p.recordedAt <= t.agent.lastLocationAt)) return t;
+  return { ...t, agent: { ...t.agent, lastLat: p.lat, lastLng: p.lng, lastLocationAt: p.recordedAt } };
 }
 
 function pointsFor(t: DeliveryTask, now: number, focused: boolean): MapPoint[] {

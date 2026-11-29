@@ -43,6 +43,8 @@ export const deliveryService = {
   dispatch: (input: Input) => run<DeliveryTask>(Q.DISPATCH_ORDER, 'dispatchOrder', { input }),
   reassign: (input: Input) => run<DeliveryTask>(Q.REASSIGN_TASK, 'reassignDeliveryTask', { input }),
   cancelTask: (input: Input) => run<DeliveryTask>(Q.CANCEL_TASK, 'cancelDeliveryTask', { input }),
+  recall: (input: Input) => run<DeliveryTask>(Q.RECALL_DELIVERY, 'recallDelivery', { input }),
+  confirmReturned: (input: Input) => run<DeliveryTask>(Q.CONFIRM_DELIVERY_RETURNED, 'confirmDeliveryReturned', { input }),
   overrideDelivered: (input: Input) => run<DeliveryTask>(Q.OVERRIDE_DELIVERED, 'overrideDeliveryAsDelivered', { input }),
   selfUpdate: (input: Input) => run<DeliveryTask>(Q.SELF_DELIVERY_UPDATE, 'updateSelfDelivery', { input }),
 

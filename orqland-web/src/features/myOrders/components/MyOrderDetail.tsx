@@ -16,6 +16,8 @@ import { metaOf, ORDER_STATUS, PAYMENT_STATUS } from '@/features/dashboard/commo
 import { cn } from '@/lib/utils';
 import { useMyOrder, useMyOrderAction } from '../hooks/useMyOrders';
 import type { MyOrderDetail as Order } from '../types/my-orders.types';
+import { useRealtimeInvalidate, useRealtimeRoom } from '@/features/dashboard/common/realtime/useRealtime';
+import { formatWhen } from '@/features/dashboard/orders/utils/order-display';
 
 /** After the shop accepts, the customer can only ask to cancel; the shop approves or declines. */
 const CANCEL_REQUESTABLE = ['ACCEPTED', 'PREPARING', 'READY_FOR_FULFILMENT', 'AWAITING_CUSTOMER_PICKUP'];
@@ -51,6 +53,9 @@ function Progress({ order }: { order: Order }) {
 
 export function MyOrderDetail({ orderId, onClose }: { orderId: string | null; onClose: () => void }) {
   const { data: order } = useMyOrder(orderId);
+  useRealtimeRoom('order', orderId);
+  useRealtimeInvalidate(['order.updated', 'delivery.task.updated'], [['my-orders']]);
+  const arrived = useMyOrderAction('arrived');
   const cancel = useMyOrderAction('cancel');
   const requestReturn = useMyOrderAction('requestReturn');
   const [dialog, setDialog] = useState<'cancel' | 'return' | null>(null);
@@ -115,8 +120,57 @@ export function MyOrderDetail({ orderId, onClose }: { orderId: string | null; on
               </div>
             )}
 
+            {order.expectedCompletionAt && ['PREPARING', 'READY_FOR_FULFILMENT', 'AWAITING_CUSTOMER_PICKUP', 'OUT_FOR_DELIVERY'].includes(order.orderStatus) && (
+              <p className="rounded-md bg-muted px-3 py-2 text-sm">
+                {order.deliveryType.endsWith('PICKUP') ? 'Ready by ' : 'Arriving by '}
+                <span className="font-medium">{formatWhen(order.expectedCompletionAt, order.timezone).split(' at ')[1]}</span>
+                {order.isDelayed && <span className="text-red-600"> · running {order.delayMinutes} min late</span>}
+              </p>
+            )}
+
+            {order.pickupCode && (
+              <div className="rounded-xl bg-foreground p-4 text-background">
+                <p className="flex items-center gap-2 text-xs uppercase tracking-[0.12em] opacity-70">
+                  <KeyRound className="size-3.5" /> Pickup code
+                </p>
+                <p className="mt-1 font-mono text-4xl font-semibold tracking-[0.4em]">{order.pickupCode}</p>
+                <p className="mt-1 text-xs opacity-70">Show this at the shop when you collect — or give your order number.</p>
+                {['AWAITING_CUSTOMER_PICKUP', 'READY_FOR_FULFILMENT'].includes(order.orderStatus) &&
+                  (order.customerArrivedAt ? (
+                    <p className="mt-3 rounded-md bg-background/10 px-3 py-2 text-xs" role="status">
+                      The shop knows you’re here.
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={arrived.isPending}
+                      onClick={() => arrived.mutate({ orderId: order.id })}
+                      className="mt-3 h-10 w-full rounded-lg bg-background text-sm font-semibold text-foreground disabled:opacity-60"
+                    >
+                      I’m at the shop
+                    </button>
+                  ))}
+              </div>
+            )}
+
             {(order.rejectionReason || order.cancellationReason) && (
-              <p className="rounded-md bg-muted px-3 py-2 text-sm">{order.rejectionReason ?? order.cancellationReason}</p>
+              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
+                <p className="text-xs font-semibold uppercase tracking-wide">{order.rejectionReason ? 'Declined by the shop' : order.cancelledByRole === 'CUSTOMER' ? 'You cancelled' : 'Cancelled by the shop'}</p>
+                <p className="mt-0.5">{order.rejectionReason ?? order.cancellationReason}</p>
+              </div>
+            )}
+
+            {order.stages && order.stages.length > 0 && (
+              <Section title="Progress">
+                <ol className="space-y-1.5">
+                  {order.stages.map((s) => (
+                    <li key={s.key} className={`flex justify-between gap-3 text-sm ${s.state === 'PENDING' ? 'text-muted-foreground' : ''}`}>
+                      <span>{s.state === 'DONE' ? '✓ ' : s.state === 'CURRENT' ? '● ' : '○ '}{s.label}</span>
+                      {s.at && <span className="shrink-0 text-xs text-muted-foreground">{formatWhen(s.at, order.timezone).split(' at ')[1]}</span>}
+                    </li>
+                  ))}
+                </ol>
+              </Section>
             )}
 
             <Section title="Items">

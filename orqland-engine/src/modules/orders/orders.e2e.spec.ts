@@ -10,6 +10,7 @@
 import {
   advanceToReady,
   call,
+  collectWithCode,
   downloadFile,
   gql,
   gqlError,
@@ -116,8 +117,11 @@ describe('Order lifecycle', () => {
         i: { orderId: other.id, kind: 'PAYMENT', method: 'ONLINE', amount: '504.00', providerReference: 'UPI-REF-1' },
       }),
     ).toBe('Payment reference UPI-REF-1 is already recorded');
-    const done = await gql(SEED.owner, `mutation($id: ID!) { confirmCustomerPickup(input: { orderId: $id }) { orderStatus paymentStatus fulfilmentMethod } }`, { id: order.id });
-    expect(done.confirmCustomerPickup).toMatchObject({ orderStatus: 'PICKED_UP', paymentStatus: 'PAID', fulfilmentMethod: 'PICKUP' });
+    // Pickup verification: a wrong code is refused; the customer's 4-digit code completes the handover.
+    expect(await gqlError(SEED.owner, `mutation($i: ConfirmCustomerPickupInput!) { confirmCustomerPickup(input: $i) { orderStatus } }`, { i: { orderId: order.id } })).toMatch(/pickup code or their order number/);
+    expect(await gqlError(SEED.owner, `mutation($i: ConfirmCustomerPickupInput!) { confirmCustomerPickup(input: $i) { orderStatus } }`, { i: { orderId: order.id, code: '0000' === (await gql(SEED.customer, `query($id: ID!) { myOrder(orderId: $id) { pickupCode } }`, { id: order.id })).myOrder.pickupCode ? '1111' : '0000' } })).toMatch(/pickup code is incorrect/);
+    const done = await collectWithCode(order.id, SEED.customer, SEED.owner, 'orderStatus paymentStatus fulfilmentMethod pickupVerificationMethod deliveryType');
+    expect(done).toMatchObject({ orderStatus: 'PICKED_UP', paymentStatus: 'PAID', fulfilmentMethod: 'PICKUP', pickupVerificationMethod: 'OTP', deliveryType: 'PICKUP' });
     const detail = (await gql(SEED.owner, ORDER, { id: order.id })).orqspaceOrder;
     expect(detail.history.map((h: { toStatus: string }) => h.toStatus)).toEqual(['PLACED', 'ACCEPTED', 'PREPARING', 'READY_FOR_FULFILMENT', 'AWAITING_CUSTOMER_PICKUP', 'PICKED_UP']);
     expect(detail.items[0]).toMatchObject({ variantId: SEED.variantSimpleDefault, variantLabel: null, sku: 'BDS-STD' });
@@ -130,7 +134,7 @@ describe('Order lifecycle', () => {
     await gql(SEED.owner, `mutation($i: RecordOrderPaymentInput!) { recordOrderPayment(input: $i) { paymentStatus } }`, {
       i: { orderId: order.id, kind: 'PAYMENT', method: 'ONLINE', amount: '504.00', providerReference: 'UPI-REF-2' },
     });
-    await gql(SEED.owner, `mutation($id: ID!) { confirmCustomerPickup(input: { orderId: $id }) { orderStatus } }`, { id: order.id });
+    await collectWithCode(order.id, SEED.customer, SEED.owner);
     const stockAfterSale = await variantStock(SEED.variantSimpleDefault);
 
     await gql(SEED.customer, `mutation($i: OrderReasonInput!) { requestOrderReturn(input: $i) { orderStatus } }`, { i: { orderId: order.id, reason: 'Dent on the lid' } });
@@ -158,7 +162,8 @@ describe('Order cards: preparation timer, tabs, cancel requests, returns, refund
   it('"Accept & Start Prep" starts the timer; "+2 Mins" extends it; tabs and summary follow the order', async () => {
     const order = (await place('orders-e2e-card-prep', [{ listingId: SEED.listingSimple, quantity: 1 }])).data.placeOrder.orders[0];
     expect(await queueIds('NEW')).toContain(order.id);
-    expect(await queueIds('UPCOMING')).toContain(order.id);
+    // Only scheduled orders more than an hour away are Upcoming; an ASAP order is due now.
+    expect(await queueIds('UPCOMING')).not.toContain(order.id);
     const accepted = (await mutate(SEED.owner, 'acceptOrder', 'AcceptOrderInput', { orderId: order.id, startPreparation: true, preparationMinutes: 15 }, 'orderStatus preparationMinutes preparationDueAt')).acceptOrder;
     expect(accepted).toMatchObject({ orderStatus: 'PREPARING', preparationMinutes: 15 });
     const due = new Date(accepted.preparationDueAt).getTime();
@@ -175,7 +180,7 @@ describe('Order cards: preparation timer, tabs, cancel requests, returns, refund
     ).orqspaceOrderSummary;
     expect(Number(summary.totalSales)).toBeGreaterThan(0);
     expect(summary.ongoingOrders).toBeGreaterThanOrEqual(1);
-    expect(summary.tabs.map((t: { queue: string }) => t.queue)).toEqual(['ALL', 'NEW', 'UPCOMING', 'PROCESSING', 'ONGOING', 'COMPLETED', 'CANCELLED', 'CANCEL_REQUESTS', 'SUPPORT']);
+    expect(summary.tabs.map((t: { queue: string }) => t.queue)).toEqual(['ALL', 'NEW', 'UPCOMING', 'PROCESSING', 'ONGOING', 'DELAYED', 'COMPLETED', 'CANCELLED', 'CANCEL_REQUESTS', 'SUPPORT']);
     expect(summary.tabs.find((t: { queue: string }) => t.queue === 'PROCESSING').count).toBeGreaterThanOrEqual(1);
     expect((await gql(SEED.owner, CARD, { id: order.id })).orqspaceOrder.items[0].stockRemaining).toBeGreaterThan(0);
   });
@@ -188,11 +193,12 @@ describe('Order cards: preparation timer, tabs, cancel requests, returns, refund
     expect(requested).toEqual({ orderStatus: 'ACCEPTED', cancelRequestStatus: 'REQUESTED' });
     expect(await queueIds('CANCELLED')).toContain(order.id);
     expect(await queueIds('CANCEL_REQUESTS')).toContain(order.id);
-    expect(await queueIds('UPCOMING')).not.toContain(order.id);
+    expect(await queueIds('PROCESSING')).not.toContain(order.id);
 
     await mutate(SEED.owner, 'declineOrderCancellation', 'OrderReasonInput', { orderId: order.id, reason: 'Already packed and on schedule' });
     expect((await gql(SEED.owner, CARD, { id: order.id })).orqspaceOrder.cancelRequestStatus).toBe('DECLINED');
-    expect(await queueIds('UPCOMING')).toContain(order.id);
+    // Accepted and due now → Processing, waiting for Start Preparation.
+    expect(await queueIds('PROCESSING')).toContain(order.id);
     expect(await queueIds('CANCEL_REQUESTS')).not.toContain(order.id);
 
     await mutate(SEED.customer, 'cancelMyOrder', 'OrderReasonInput', { orderId: order.id, reason: 'Really need to cancel' });
@@ -206,7 +212,7 @@ describe('Order cards: preparation timer, tabs, cancel requests, returns, refund
     await advanceToReady(order.id);
     await gql(SEED.owner, `mutation($id: ID!) { markOrderAwaitingPickup(input: { orderId: $id }) { orderStatus } }`, { id: order.id });
     await mutate(SEED.owner, 'recordOrderPayment', 'RecordOrderPaymentInput', { orderId: order.id, kind: 'PAYMENT', method: 'ONLINE', amount: '504.00', providerReference: 'UPI-CARD-3' }, 'paymentStatus');
-    await gql(SEED.owner, `mutation($id: ID!) { confirmCustomerPickup(input: { orderId: $id }) { orderStatus } }`, { id: order.id });
+    await collectWithCode(order.id, SEED.customer, SEED.owner);
     expect(await queueIds('COMPLETED')).toContain(order.id);
 
     await mutate(SEED.customer, 'requestOrderReturn', 'OrderReasonInput', { orderId: order.id, reason: 'Wrong colour' });
@@ -230,7 +236,11 @@ describe('Order cards: preparation timer, tabs, cancel requests, returns, refund
     const order = (await place('orders-e2e-card-window', [{ listingId: SEED.listingSimple, quantity: 1 }])).data.placeOrder.orders[0];
     await advanceToReady(order.id);
     await gql(SEED.owner, `mutation($id: ID!) { markOrderAwaitingPickup(input: { orderId: $id }) { orderStatus } }`, { id: order.id });
-    await gql(SEED.owner, `mutation($id: ID!) { confirmCustomerPickup(input: { orderId: $id }) { orderStatus } }`, { id: order.id });
+    // Pickup verification can also use the order number the customer reads out.
+    const byReference = await gql(SEED.owner, `mutation($i: ConfirmCustomerPickupInput!) { confirmCustomerPickup(input: $i) { orderStatus pickupVerificationMethod } }`, {
+      i: { orderId: order.id, orderReference: ` ${order.orderNumber.toLowerCase()} ` },
+    });
+    expect(byReference.confirmCustomerPickup).toEqual({ orderStatus: 'PICKED_UP', pickupVerificationMethod: 'ORDER_REFERENCE' });
     await sqlQuery(`update orders set completed_at = now() - interval '3 days' where id = $1`, [order.id]);
     expect(await gqlError(SEED.customer, `mutation($i: OrderReasonInput!) { requestOrderReturn(input: $i) { orderStatus } }`, { i: { orderId: order.id, reason: 'Late' } })).toMatch(
       /within 48 hours of delivery/,

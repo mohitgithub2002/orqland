@@ -13,6 +13,7 @@ import { useNow } from '@/features/dashboard/common/hooks/useNow';
 import { formatAddress } from '@/features/dashboard/common/utils/format';
 import { NotificationsButton } from '@/features/orqlandRun/components/NotificationsButton';
 import { useDeliveryOperations, useDeliverySettings, useLiveDeliveries } from '../hooks/useDelivery';
+import { useRealtimeInvalidate, useRealtimeRoom } from '@/features/dashboard/common/realtime/useRealtime';
 import { AgentsView } from './AgentsView';
 import { AssignmentView } from './AssignmentView';
 import { CodView } from './CodView';
@@ -35,6 +36,9 @@ export function DeliveryPage() {
   const initial = (TABS as readonly string[]).includes(params.get('tab') ?? '') ? (params.get('tab') as DeliveryTab) : 'overview';
   const [tab, setTab] = useState<DeliveryTab>(initial);
   const [taskId, setTaskId] = useState<string | null>(params.get('task'));
+  // Realtime instead of polling: task / order changes refresh the console, GPS fixes move the live map.
+  useRealtimeRoom('orqspace', orqspaceId);
+  useRealtimeInvalidate(['delivery.task.updated', 'order.updated'], [['delivery'], ['orders']]);
   const ops = useDeliveryOperations(orqspaceId);
   const live = useLiveDeliveries(orqspaceId);
   const settings = useDeliverySettings(orqspaceId);

@@ -10,6 +10,7 @@ export type TaskStatus =
   | 'ARRIVING_AT_PICKUP'
   | 'PICKED_UP'
   | 'IN_TRANSIT'
+  | 'RECALLED'
   | 'DELIVERED'
   | 'FAILED'
   | 'CANCELLED'
@@ -36,6 +37,9 @@ export interface AgentSummary {
   vehicleNumberMasked: string;
   kycValid: boolean;
   activeTaskCount: number;
+  /** On as many active deliveries as they can take — cannot be selected. */
+  atCapacity: boolean;
+  maxConcurrentTasks: number;
   lastLat: number | null;
   lastLng: number | null;
   lastLocationAt: string | null;
@@ -134,6 +138,11 @@ export interface DeliveryTask {
   deliveredAt: string | null;
   failureReason: string | null;
   cancellationReason: string | null;
+  estimatedDurationMinutes: number | null;
+  routeSource: string | null;
+  recalledAt: string | null;
+  recallReason: string | null;
+  returnedAt: string | null;
   attemptNo: number;
   currentOffer: DeliveryOffer | null;
   createdAt: string;

@@ -1,8 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { and, eq, isNull } from 'drizzle-orm';
 import {
   deliveryStatusEvents,
   deliveryTasks,
+  orders,
   orqspaceDeliverySettings,
   type ActorRole,
   type DeliveryTaskStatus,
@@ -10,6 +11,8 @@ import {
 import type { DbTx } from '@/core/utils/db-executor';
 import { OrderLifecycleService } from '@/modules/orders/services/lifecycle/order-lifecycle.service';
 import { AuditService } from '@/modules/orders/services/shared/audit.service';
+import { RealtimeEventsService } from '@/modules/realtime/realtime-events.service';
+import { room } from '@/modules/realtime/realtime.types';
 import { canTaskTransition, type TaskActor } from '../../helpers/delivery-state-machine';
 import { AgentAvailabilityService } from '../agents/agent-availability.service';
 import { CodService } from '../cod/cod.service';
@@ -44,7 +47,15 @@ export class TaskTransitionsService {
     private readonly cod: CodService,
     private readonly earnings: EarningsService,
     private readonly audit: AuditService,
+    @Optional() private readonly realtime?: RealtimeEventsService,
   ) {}
+
+  /** Tells the workspace, the order's viewers and the agent that the delivery changed (sent after the request commits). */
+  publish(task: Pick<TaskRow, 'id' | 'orderId' | 'orqspaceId' | 'agentUserId' | 'status'>, previousAgentUserId?: string | null) {
+    const rooms = [room('orqspace', task.orqspaceId), room('order', task.orderId), room('task', task.id)];
+    for (const agent of new Set([task.agentUserId, previousAgentUserId])) if (agent) rooms.push(room('user', agent));
+    this.realtime?.publish({ event: 'delivery.task.updated', rooms, payload: { taskId: task.id, orderId: task.orderId, orqspaceId: task.orqspaceId, status: task.status } });
+  }
 
   async lock(tx: DbTx, taskId: string): Promise<TaskRow> {
     const [task] = await tx.select().from(deliveryTasks).where(eq(deliveryTasks.id, taskId)).for('update');
@@ -66,6 +77,8 @@ export class TaskTransitionsService {
       DELIVERED: { deliveredAt: now },
       FAILED: { failedAt: now, failureReason: opts.reason ?? null },
       CANCELLED: { cancelledAt: now, cancellationReason: opts.reason ?? null },
+      RECALLED: { recalledAt: now, recallReason: opts.reason ?? null },
+      RETURNED_TO_ORIGIN: { returnedAt: now },
     };
     const timestamps = timestampPatches[to] ?? {};
 
@@ -106,13 +119,17 @@ export class TaskTransitionsService {
 
     const agentIds = new Set([task.agentUserId, updated.agentUserId].filter((id): id is string => !!id));
     for (const agentUserId of agentIds) await this.availability.refreshBusy(tx, agentUserId);
+    this.publish(updated, task.agentUserId);
     return updated;
   }
 
   private async syncOrder(tx: DbTx, task: TaskRow, from: DeliveryTaskStatus, to: DeliveryTaskStatus, opts: TaskTransitionOptions) {
     const system = { userId: null, role: 'SYSTEM' as const };
     const reason = opts.reason ?? null;
-    if (to === 'PICKED_UP') {
+    if (to === 'ACCEPTED') {
+      // Automated time tracking: "Delivery agent assignment".
+      await tx.update(orders).set({ agentAssignedAt: new Date() }).where(and(eq(orders.id, task.orderId), isNull(orders.agentAssignedAt)));
+    } else if (to === 'PICKED_UP') {
       await this.orderLifecycle.transition({ orderId: task.orderId, to: 'OUT_FOR_DELIVERY', actor: system, from: ['READY_FOR_FULFILMENT'], metadata: { taskId: task.id } }, tx);
     } else if (to === 'DELIVERED') {
       await this.orderLifecycle.transition(
@@ -124,12 +141,22 @@ export class TaskTransitionsService {
     } else if (to === 'CANCELLED' && from !== 'PICKED_UP') {
       // Order stays READY_FOR_FULFILMENT; the workspace chooses a fulfilment method again.
       await this.orderLifecycle.setFulfilmentMethod(tx, task.orderId, null);
+      await tx.update(orders).set({ agentAssignedAt: null }).where(eq(orders.id, task.orderId));
+    } else if (to === 'RECALLED') {
+      await this.orderLifecycle.transition(
+        { orderId: task.orderId, to: 'DELIVERY_RECALLED', actor: system, reason: reason ?? 'Recalled by the workspace', from: ['OUT_FOR_DELIVERY'], metadata: { taskId: task.id } },
+        tx,
+      );
+    } else if (to === 'RETURNED_TO_ORIGIN' && from === 'RECALLED') {
+      // The goods are back: the workspace can now reassign or cancel the order.
+      const [order] = await tx.update(orders).set({ returnedToWorkspaceAt: new Date() }).where(eq(orders.id, task.orderId)).returning();
+      if (order) this.orderLifecycle.publishChanged(order);
     }
   }
 
   private async syncFinance(tx: DbTx, task: TaskRow, to: DeliveryTaskStatus, opts: TaskTransitionOptions) {
     if (to === 'ACCEPTED' || to === 'PENDING_ASSIGNMENT') await this.cod.assignAgent(tx, task.id, task.agentUserId);
-    if (to === 'CANCELLED' || to === 'FAILED') await this.cod.markNotCollected(tx, task.id, opts.reason ?? to);
+    if (to === 'CANCELLED' || to === 'FAILED' || to === 'RECALLED') await this.cod.markNotCollected(tx, task.id, opts.reason ?? to);
     if (to === 'DELIVERED') {
       const [settings] = await tx
         .select({ timezone: orqspaceDeliverySettings.timezone })

@@ -1,15 +1,18 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { and, asc, desc, eq, gte, inArray, lte, lt } from 'drizzle-orm';
 import type { AuthUser } from '@/core/decorators/current-user.decorator';
 import { DRIZZLE, type DrizzleDB } from '@/infrastructure/database/drizzle.module';
-import { deliveryAgentProfiles, deliveryLocationPings, deliveryTasks } from '@/infrastructure/database/schema';
+import { deliveryAgentProfiles, deliveryLocationPings, deliveryTasks, orqspaceAgentConnections } from '@/infrastructure/database/schema';
+import { RouteEstimatorService } from '@/modules/maps/route-estimator.service';
+import { RealtimeEventsService } from '@/modules/realtime/realtime-events.service';
+import { room } from '@/modules/realtime/realtime.types';
 import type { DbExecutor } from '@/core/utils/db-executor';
 import { OrqspaceAccessService } from '@/modules/orders/services/shared/orqspace-access.service';
 import type { LocationPingInput } from '../../dto/inputs/task.inputs';
 import type { LocationPointType } from '../../dto/types/delivery-task.type';
 import { deliveryConfig } from '@/config/delivery.config';
 import { AGENT_LOAD_STATUSES } from '../../helpers/delivery-state-machine';
-import { round2, traceDistanceKm } from '../../helpers/geo';
+import { round2, toLatLng, traceDistanceKm } from '../../helpers/geo';
 
 export interface PingResult {
   accepted: boolean;
@@ -17,15 +20,23 @@ export interface PingResult {
   reason: string | null;
 }
 
+/** Statuses in which the customer may see the agent moving (on the way to them). */
+const CUSTOMER_VISIBLE: string[] = ['PICKED_UP', 'IN_TRANSIT'];
+const ETA_REFRESH_MS = 60_000;
+
 /**
  * Purpose-limited location capture: pings are stored only while the agent is ONLINE/BUSY or has an active task,
  * and are visible to a workspace only for its own tasks. Old pings are purged by the retention job.
  */
 @Injectable()
 export class TrackingService {
+  private readonly etaCache = new Map<string, { at: number; minutes: number | null }>();
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly access: OrqspaceAccessService,
+    private readonly routes: RouteEstimatorService,
+    @Optional() private readonly realtime?: RealtimeEventsService,
   ) {}
 
   async recordPing(user: AuthUser, input: LocationPingInput): Promise<PingResult> {
@@ -33,7 +44,16 @@ export class TrackingService {
     if (!profile) throw new NotFoundException('You are not registered as a delivery agent');
 
     const [activeTask] = await this.db
-      .select({ id: deliveryTasks.id })
+      .select({
+        id: deliveryTasks.id,
+        orderId: deliveryTasks.orderId,
+        orqspaceId: deliveryTasks.orqspaceId,
+        status: deliveryTasks.status,
+        pickupLat: deliveryTasks.pickupLat,
+        pickupLng: deliveryTasks.pickupLng,
+        dropoffLat: deliveryTasks.dropoffLat,
+        dropoffLng: deliveryTasks.dropoffLng,
+      })
       .from(deliveryTasks)
       .where(and(eq(deliveryTasks.agentUserId, user.id), inArray(deliveryTasks.status, AGENT_LOAD_STATUSES)))
       .orderBy(desc(deliveryTasks.acceptedAt))
@@ -69,7 +89,61 @@ export class TrackingService {
         .set({ lastLat: input.lat.toFixed(6), lastLng: input.lng.toFixed(6), lastLocationAt: recordedAt })
         .where(eq(deliveryAgentProfiles.userId, user.id));
     });
+    await this.broadcast(user.id, input, recordedAt, activeTask ?? null);
     return { accepted: true, trackingActive, reason: null };
+  }
+
+  /**
+   * Live position over Socket.IO (replaces dashboard polling): to every workspace the agent is connected to, to the
+   * task room, and — only while the goods are on the way — to the customer's order view. ETA to the next stop is
+   * refreshed from Mapbox at most once a minute per task.
+   */
+  private async broadcast(
+    agentUserId: string,
+    input: LocationPingInput,
+    recordedAt: Date,
+    task: { id: string; orderId: string; orqspaceId: string; status: string; pickupLat: string | null; pickupLng: string | null; dropoffLat: string | null; dropoffLng: string | null } | null,
+  ) {
+    if (!this.realtime) return;
+    const connections = await this.db
+      .select({ orqspaceId: orqspaceAgentConnections.orqspaceId })
+      .from(orqspaceAgentConnections)
+      .where(and(eq(orqspaceAgentConnections.agentUserId, agentUserId), eq(orqspaceAgentConnections.status, 'ACTIVE')));
+    const rooms = connections.map((c) => room('orqspace', c.orqspaceId));
+    let etaMinutes: number | null = null;
+    if (task) {
+      rooms.push(room('orqspace', task.orqspaceId), room('task', task.id));
+      if (CUSTOMER_VISIBLE.includes(task.status)) rooms.push(room('order', task.orderId));
+      etaMinutes = await this.etaFor(task, { lat: input.lat, lng: input.lng });
+    }
+    this.realtime.publish({
+      event: 'delivery.location',
+      rooms,
+      payload: {
+        agentUserId,
+        taskId: task?.id ?? null,
+        orderId: task?.orderId ?? null,
+        taskStatus: task?.status ?? null,
+        lat: input.lat,
+        lng: input.lng,
+        accuracyM: input.accuracyM ?? null,
+        heading: input.heading ?? null,
+        speedMps: input.speedMps ?? null,
+        recordedAt: recordedAt.toISOString(),
+        etaMinutes,
+      },
+    });
+  }
+
+  private async etaFor(task: { id: string; status: string; pickupLat: string | null; pickupLng: string | null; dropoffLat: string | null; dropoffLng: string | null }, from: { lat: number; lng: number }) {
+    const cached = this.etaCache.get(task.id);
+    if (cached && Date.now() - cached.at < ETA_REFRESH_MS) return cached.minutes;
+    const toPickup = ['ACCEPTED', 'ARRIVING_AT_PICKUP', 'RECALLED'].includes(task.status);
+    const target = toPickup ? toLatLng(task.pickupLat, task.pickupLng) : toLatLng(task.dropoffLat, task.dropoffLng);
+    const minutes = target ? (await this.routes.estimate(from, target)).durationMinutes : null;
+    if (this.etaCache.size > 5_000) this.etaCache.clear();
+    this.etaCache.set(task.id, { at: Date.now(), minutes });
+    return minutes;
   }
 
   /** GPS trace for one task (workspace scope). */

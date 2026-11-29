@@ -104,6 +104,8 @@ export const deliveryTaskStatusEnum = pgEnum('delivery_task_status', [
   'ARRIVING_AT_PICKUP',
   'PICKED_UP',
   'IN_TRANSIT',
+  /** The workspace recalled the delivery after pickup; the agent brings the goods back to the pickup point. */
+  'RECALLED',
   'DELIVERED',
   'FAILED',
   'CANCELLED',
@@ -205,6 +207,11 @@ export const orqspaceDeliverySettings = pgTable(
     maxPickupRadiusKm: numeric('max_pickup_radius_km', { precision: 6, scale: 2 }).notNull().default('15'),
     roadDistanceFactor: numeric('road_distance_factor', { precision: 4, scale: 2 }).notNull().default('1.30'),
     requireDeliveryOtp: boolean('require_delivery_otp').notNull().default(true),
+    /** Workspace default preparation time (per-product times in listing_preparation_times take precedence). */
+    defaultPreparationMinutes: smallint('default_preparation_minutes'),
+    /** Total fulfilment time = preparation + these buffers + travel (PDF §3). */
+    assignmentBufferMinutes: smallint('assignment_buffer_minutes').notNull().default(5),
+    handoverBufferMinutes: smallint('handover_buffer_minutes').notNull().default(5),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at')
       .notNull()
@@ -214,6 +221,8 @@ export const orqspaceDeliverySettings = pgTable(
   (t) => [
     check('orqspace_delivery_settings_timeout_chk', sql`${t.offerTimeoutSeconds} BETWEEN 15 AND 900`),
     check('orqspace_delivery_settings_attempts_chk', sql`${t.maxOfferAttempts} BETWEEN 1 AND 20`),
+    check('orqspace_delivery_settings_prep_chk', sql`${t.defaultPreparationMinutes} IS NULL OR ${t.defaultPreparationMinutes} BETWEEN 1 AND 480`),
+    check('orqspace_delivery_settings_buffers_chk', sql`${t.assignmentBufferMinutes} BETWEEN 0 AND 120 AND ${t.handoverBufferMinutes} BETWEEN 0 AND 120`),
   ],
 );
 
@@ -441,6 +450,7 @@ export const ACTIVE_DELIVERY_TASK_STATUSES = [
   'ARRIVING_AT_PICKUP',
   'PICKED_UP',
   'IN_TRANSIT',
+  'RECALLED',
 ] as const;
 
 /** One delivery job for an order. A re-dispatch after failure creates a new task (attempt_no + 1). */
@@ -472,6 +482,13 @@ export const deliveryTasks = pgTable(
     dropoffLat: coord('dropoff_lat'),
     dropoffLng: coord('dropoff_lng'),
     estimatedDistanceKm: km('estimated_distance_km'),
+    /** Driving time for the trip (Mapbox Directions when configured, otherwise a city-speed estimate). */
+    estimatedDurationMinutes: integer('estimated_duration_minutes'),
+    routeSource: varchar('route_source', { length: 12 }),
+    /** Recall after pickup: the workspace asked the agent to bring the goods back. */
+    recalledAt: ts('recalled_at'),
+    recallReason: text('recall_reason'),
+    returnedAt: ts('returned_at'),
     measuredDistanceKm: km('measured_distance_km'),
     codAmount: numeric('cod_amount', { precision: 12, scale: 2 }).notNull().default('0'),
     deliveryOtpHash: char('delivery_otp_hash', { length: 64 }),

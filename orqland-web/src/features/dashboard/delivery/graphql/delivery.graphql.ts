@@ -1,6 +1,6 @@
 import { gql } from 'graphql-request';
 
-const AGENT = `userId orqUserId displayName avatar phone agentStatus availability vehicleCategory vehicleNumberMasked kycValid activeTaskCount lastLat lastLng lastLocationAt`;
+const AGENT = `userId orqUserId displayName avatar phone agentStatus availability vehicleCategory vehicleNumberMasked kycValid activeTaskCount maxConcurrentTasks atCapacity lastLat lastLng lastLocationAt`;
 const ADDRESS = `recipientName recipientPhone doorNo street landmark city state pincode latitude longitude`;
 const OFFER = `id taskId agentUserId agentName assignmentType status ratePerKmOffered distanceToPickupKm offeredAt expiresAt declineReason`;
 const CONNECTION = `id orqspaceId orqspaceName agentUserId status currentRatePerKm inviteMessage invitedAt inviteExpiresAt activatedAt disconnectedAt disconnectReason disconnectRequestStatus disconnectRequestedAt disconnectRequestedByRole disconnectRequestReason activeTaskCount agent { ${AGENT} }`;
@@ -9,6 +9,7 @@ const TASK = `
   agentUserId ratePerKmSnapshot selfStaffName selfStaffPhone dropoffArea pickupLat pickupLng dropoffLat dropoffLng
   estimatedDistanceKm measuredDistanceKm estimatedEarnings codAmount requiresOtp podType podRecipientName podFileId
   acceptedAt pickedUpAt deliveredAt failureReason cancellationReason attemptNo createdAt updatedAt
+  estimatedDurationMinutes routeSource recalledAt recallReason returnedAt
   agent { ${AGENT} }
   pickupSnapshot { ${ADDRESS} }
   dropoffSnapshot { ${ADDRESS} }
@@ -39,6 +40,9 @@ export const TASK_TRACE_QUERY = gql`query DeliveryTaskTrace($taskId: ID!) { deli
 export const DISPATCH_ORDER = gql`mutation DispatchOrder($input: DispatchOrderInput!) { dispatchOrder(input: $input) { ${TASK} } }`;
 export const REASSIGN_TASK = gql`mutation ReassignDeliveryTask($input: ReassignTaskInput!) { reassignDeliveryTask(input: $input) { ${TASK} } }`;
 export const CANCEL_TASK = gql`mutation CancelDeliveryTask($input: TaskReasonInput!) { cancelDeliveryTask(input: $input) { ${TASK} } }`;
+/** "Cancel delivery": cancels before pickup, recalls the goods after pickup. */
+export const RECALL_DELIVERY = gql`mutation RecallDelivery($input: TaskReasonInput!) { recallDelivery(input: $input) { ${TASK} } }`;
+export const CONFIRM_DELIVERY_RETURNED = gql`mutation ConfirmDeliveryReturned($input: TaskActionInput!) { confirmDeliveryReturned(input: $input) { ${TASK} } }`;
 export const OVERRIDE_DELIVERED = gql`mutation OverrideDelivered($input: TaskReasonInput!) { overrideDeliveryAsDelivered(input: $input) { ${TASK} } }`;
 export const SELF_DELIVERY_UPDATE = gql`mutation UpdateSelfDelivery($input: SelfDeliveryUpdateInput!) { updateSelfDelivery(input: $input) { ${TASK} } }`;
 

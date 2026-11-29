@@ -22,4 +22,5 @@ export const myOrdersService = {
   },
   cancel: (input: Record<string, unknown>) => graphqlClient.request(Q.CANCEL_MY_ORDER, { input }),
   requestReturn: (input: Record<string, unknown>) => graphqlClient.request(Q.REQUEST_RETURN, { input }),
+  arrived: (input: Record<string, unknown>) => graphqlClient.request(Q.MARK_ARRIVED, { input }),
 };

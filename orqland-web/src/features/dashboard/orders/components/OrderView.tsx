@@ -17,6 +17,9 @@ import { RefundBox } from './cards/RefundBox';
 import { useCardAction } from './cards/useCardAction';
 import { OrderActions } from './OrderActions';
 import { OrderLiveTracking } from './OrderLiveTracking';
+import { OrderStages, FulfilmentEstimateBlock } from './OrderStages';
+import { TimingBadge } from './cards/TimingBadge';
+import { useRealtimeRoom } from '@/features/dashboard/common/realtime/useRealtime';
 import { RecordPaymentDialog } from './RecordPaymentDialog';
 
 const TONE: Record<string, ChipTone> = {
@@ -26,6 +29,7 @@ const TONE: Record<string, ChipTone> = {
   READY_FOR_FULFILMENT: 'green',
   AWAITING_CUSTOMER_PICKUP: 'green',
   OUT_FOR_DELIVERY: 'blue',
+  DELIVERY_RECALLED: 'red',
   DELIVERED: 'green',
   PICKED_UP: 'green',
   DELIVERY_FAILED: 'red',
@@ -61,6 +65,7 @@ export function OrderView({ orderId, orqspaceId, onClose }: { orderId: string | 
 function OrderViewBody({ order, orqspaceId }: { order: Order; orqspaceId: string }) {
   const [paymentOpen, setPaymentOpen] = useState(false);
   const now = useNow(1000);
+  useRealtimeRoom('order', order.id);
   const prep = useCardAction(order.id);
   const status = cancelPending(order) ? { label: 'Cancel requested', tone: 'red' as ChipTone } : { label: metaOf(ORDER_STATUS, order.orderStatus).label, tone: TONE[order.orderStatus] ?? 'gray' };
   const payments = order.payments ?? [];
@@ -73,9 +78,10 @@ function OrderViewBody({ order, orqspaceId }: { order: Order; orqspaceId: string
           <Chip tone={status.tone}>{status.label}</Chip>
         </div>
         <SheetDescription className="text-[12.5px] text-gray-500">
-          Placed {formatDateTime(order.createdAt)} · {deliveryTypeLabel(order)}
-          {order.scheduledFor && ` for ${formatWhen(order.scheduledFor)}`}
+          Placed {formatWhen(order.createdAt, order.timezone)} · {deliveryTypeLabel(order)}
+          {order.scheduledFor && ` for ${formatWhen(order.scheduledFor, order.timezone)}`}
         </SheetDescription>
+        <TimingBadge order={order} />
         <OrderActions order={order} orqspaceId={orqspaceId} />
       </header>
 
@@ -85,6 +91,8 @@ function OrderViewBody({ order, orqspaceId }: { order: Order; orqspaceId: string
         )}
 
         {order.delivery && <OrderLiveTracking order={order} />}
+        {order.fulfilmentEstimate && <FulfilmentEstimateBlock order={order} />}
+        {order.stages && <OrderStages order={order} />}
 
         {cancelPending(order) && (
           <Block title="Cancel request">

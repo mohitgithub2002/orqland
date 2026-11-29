@@ -7,6 +7,7 @@ import { PERIOD_PATTERN } from '../dto/inputs/settings.inputs';
 import {
   CompleteDeliveryInput,
   FailDeliveryInput,
+  AvailabilityLocationInput,
   LocationPingInput,
   OfferResponseInput,
   TaskActionInput,
@@ -58,8 +59,10 @@ export class RunResolver {
   async setMyAvailability(
     @CurrentUser() user: AuthUser,
     @Args('availability', { type: () => AgentAvailabilityChoiceGql }) availability: AgentAvailabilityChoice,
+    /** Required to go ONLINE: a current GPS fix from the device (location must be on). */
+    @Args('location', { type: () => AvailabilityLocationInput, nullable: true }) location?: AvailabilityLocationInput,
   ) {
-    const row = await this.availability.setAvailability(user, availability);
+    const row = await this.availability.setAvailability(user, availability, location);
     return this.registration.toProfileType(row);
   }
 

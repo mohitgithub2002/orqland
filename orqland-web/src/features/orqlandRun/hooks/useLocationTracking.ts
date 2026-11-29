@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { getSocket } from '@/features/dashboard/common/realtime/socket';
 import { runService } from '../services/run.service';
 
-const SEND_EVERY_MS = 15_000;
+const SEND_EVERY_MS = 10_000;
 
 export type TrackingState = 'off' | 'starting' | 'active' | 'denied' | 'unavailable';
 
@@ -40,17 +41,29 @@ export function useLocationTracking(enabled: boolean): Tracking {
         setTracking((t) => ({ ...t, state: 'active', position }));
         if (Date.now() - lastSent.current < SEND_EVERY_MS) return;
         lastSent.current = Date.now();
-        void runService
-          .recordLocation({
-            lat: Number(pos.coords.latitude.toFixed(6)),
-            lng: Number(pos.coords.longitude.toFixed(6)),
-            accuracyM: pos.coords.accuracy ?? undefined,
-            speedMps: pos.coords.speed ?? undefined,
-            heading: pos.coords.heading ?? undefined,
-            recordedAt: new Date(pos.timestamp).toISOString(),
-          })
-          .then((r) => setTracking((t) => ({ ...t, lastSentAt: Date.now(), lastRejected: !r.recordMyLocation.accepted })))
-          .catch(() => setTracking((t) => ({ ...t, lastRejected: true })));
+        const fix = {
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+          accuracyM: pos.coords.accuracy ?? undefined,
+          speedMps: pos.coords.speed ?? undefined,
+          heading: pos.coords.heading ?? undefined,
+          recordedAt: new Date(pos.timestamp).toISOString(),
+        };
+        const done = (accepted: boolean) => setTracking((t) => ({ ...t, lastSentAt: Date.now(), lastRejected: !accepted }));
+        // Over the realtime socket (broadcast to the workspace live map at once); HTTP only when the socket is down.
+        const socket = getSocket();
+        if (socket?.connected) {
+          socket
+            .timeout(10_000)
+            .emitWithAck('location:update', fix)
+            .then((r: { accepted: boolean }) => done(r.accepted))
+            .catch(() => setTracking((t) => ({ ...t, lastRejected: true })));
+        } else {
+          void runService
+            .recordLocation(fix)
+            .then((r) => done(r.recordMyLocation.accepted))
+            .catch(() => setTracking((t) => ({ ...t, lastRejected: true })));
+        }
       },
       (err) => setTracking((t) => ({ ...t, state: err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable' })),
       { enableHighAccuracy: true, maximumAge: 10_000, timeout: 20_000 },

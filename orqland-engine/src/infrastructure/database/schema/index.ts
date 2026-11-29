@@ -10,3 +10,5 @@ export * from './delivery-agents.schema';
 export * from './orders.schema';
 export * from './delivery-management.schema';
 export * from './delivery-support.schema';
+export * from './service-bookings.schema';
+export * from './rentals.schema';

@@ -10,6 +10,7 @@ import { AVAILABILITY, metaOf } from '@/features/dashboard/common/utils/status';
 import { cn } from '@/lib/utils';
 import { useLocationTracking, type Tracking } from '../hooks/useLocationTracking';
 import { useRunHome } from '../hooks/useRun';
+import { useRealtimeInvalidate } from '@/features/dashboard/common/realtime/useRealtime';
 import type { RunHome } from '../types/run.types';
 import { DeliveriesView } from './DeliveriesView';
 import { EarningsView } from './EarningsView';
@@ -45,6 +46,8 @@ export function RunShell() {
   const router = useRouter();
   const tab = (TABS.some((t) => t.key === params.get('tab')) ? params.get('tab') : 'home') as RunTab;
   const home = useRunHome(true);
+  // Offers, recalls and status changes arrive on the agent's private socket room — no 10 s polling.
+  useRealtimeInvalidate(['delivery.task.updated', 'notification.created'], [['run']]);
   const working = !!home.data && (home.data.profile.availability !== 'OFFLINE' || home.data.activeTasks.length > 0);
   const tracking = useLocationTracking(working);
   const go: RunNavigate = (key, extra = {}) => {

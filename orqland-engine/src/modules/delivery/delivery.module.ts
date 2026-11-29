@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { OrdersModule } from '../orders/orders.module';
 import { DeliveryFilesController } from './controllers/delivery-files.controller';
+import { TrackingGateway } from './gateways/tracking.gateway';
 import { AgentAdminResolver, AgentRegistrationResolver } from './resolvers/agent-registration.resolver';
 import {
   AgentConnectionFieldsResolver,
@@ -22,7 +23,7 @@ import { AgentRegistrationService } from './services/kyc/agent-registration.serv
 import { KycCryptoService } from './services/kyc/kyc-crypto.service';
 import { ReKycJob } from './services/kyc/re-kyc.job';
 import { SurepassClient } from './services/kyc/surepass.client';
-import { DELIVERY_FILE_STORAGE, LocalEncryptedFileStorage } from './services/files/delivery-file-storage';
+import { DELIVERY_FILE_STORAGE, FirebaseCloudStorage } from './services/files/delivery-file-storage';
 import { DeliveryFilesService } from './services/files/delivery-files.service';
 import { DeliveryNotifierService } from './services/notifications/delivery-notifier.service';
 import { NotificationPreferencesService } from './services/notifications/notification-preferences.service';
@@ -39,6 +40,7 @@ import { DispatchService } from './services/tasks/dispatch.service';
 import { TaskQueryService } from './services/tasks/task-query.service';
 import { TaskTransitionsService } from './services/tasks/task-transitions.service';
 import { TrackingService } from './services/tracking/tracking.service';
+import { DeliveryRealtimeRooms } from './services/realtime/delivery-rooms';
 
 /**
  * Delivery agent registration/KYC, workspace connections, dispatch & assignment, Orqland Run,
@@ -50,8 +52,8 @@ import { TrackingService } from './services/tracking/tracking.service';
   providers: [
     DeliveryNotifierService,
     KycCryptoService,
-    // Swap for a GCP-bucket implementation of DeliveryFileStorage on merge (see MERGE_GUIDE.md).
-    { provide: DELIVERY_FILE_STORAGE, useClass: LocalEncryptedFileStorage },
+    // Delivery documents in Firebase Cloud Storage (private bucket, encrypted, downloads only through the engine).
+    { provide: DELIVERY_FILE_STORAGE, useClass: FirebaseCloudStorage },
     DeliveryFilesService,
     SurepassClient,
     AgentDirectoryService,
@@ -88,6 +90,9 @@ import { TrackingService } from './services/tracking/tracking.service';
     DeliveryNotificationsResolver,
     AgentSupportResolver,
     PlatformDeliveryAdminResolver,
+    TrackingGateway,
+    DeliveryRealtimeRooms,
   ],
+  exports: [DeliveryNotifierService, DELIVERY_FILE_STORAGE, DeliveryFilesService],
 })
 export class DeliveryModule {}

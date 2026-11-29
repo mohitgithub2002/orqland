@@ -29,6 +29,20 @@
       "when": 1794739660671,
       "tag": "0003_order_cards_prep_cancel_returns",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795891713386,
+      "tag": "0004_order_lifecycle_timing_recall_admins",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795893059084,
+      "tag": "0005_service_bookings_sessions_rentals",
+      "breakpoints": true
     }
   ]
 }

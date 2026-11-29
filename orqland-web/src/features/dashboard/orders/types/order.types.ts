@@ -7,6 +7,7 @@ export type OrderStatus =
   | 'AWAITING_CUSTOMER_PICKUP'
   | 'OUT_FOR_DELIVERY'
   | 'DELIVERY_FAILED'
+  | 'DELIVERY_RECALLED'
   | 'DELIVERED'
   | 'PICKED_UP'
   | 'CANCELLED'
@@ -18,7 +19,26 @@ export type PaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'REFUND_PENDING' | '
 export type FulfilmentMethod = 'SELF_DELIVERY' | 'AGENT_DELIVERY' | 'PICKUP';
 
 /** Tabs on the Orders / Bookings page (server-side filters). */
-export type OrderQueue = 'ALL' | 'NEW' | 'UPCOMING' | 'PROCESSING' | 'ONGOING' | 'COMPLETED' | 'CANCELLED' | 'CANCEL_REQUESTS' | 'SUPPORT';
+export type OrderQueue = 'ALL' | 'NEW' | 'UPCOMING' | 'PROCESSING' | 'ONGOING' | 'DELAYED' | 'COMPLETED' | 'CANCELLED' | 'CANCEL_REQUESTS' | 'SUPPORT';
+export type DeliveryType = 'STANDARD_DELIVERY' | 'SCHEDULED_DELIVERY' | 'PICKUP' | 'SCHEDULED_PICKUP';
+
+export interface FulfilmentEstimate {
+  preparationMinutes: number;
+  assignmentMinutes: number;
+  handoverMinutes: number;
+  travelMinutes: number;
+  distanceKm: number | null;
+  routeSource: 'MAPBOX' | 'ESTIMATE' | 'NONE';
+  totalMinutes: number;
+}
+
+export interface OrderStage {
+  key: string;
+  label: string;
+  description: string | null;
+  at: string | null;
+  state: 'DONE' | 'CURRENT' | 'PENDING';
+}
 
 export interface AddressSnapshot {
   recipientName: string | null;
@@ -100,6 +120,11 @@ export interface OrderDeliverySummary {
   acceptedAt: string | null;
   pickedUpAt: string | null;
   createdAt: string;
+  estimatedDurationMinutes: number | null;
+  recalledAt: string | null;
+  recallReason: string | null;
+  returnedAt: string | null;
+  attemptNo: number;
   agent: OrderDeliveryAgent | null;
   currentOffer: { id: string; agentUserId: string; agentName: string | null; expiresAt: string } | null;
 }
@@ -143,6 +168,27 @@ export interface Order {
   scheduledFor: string | null;
   preparationMinutes: number | null;
   preparationDueAt: string | null;
+  deliveryType: DeliveryType;
+  /** Workspace timezone (IANA). */
+  timezone: string;
+  scheduleConfirmedAt: string | null;
+  scheduleWindowOpensAt: string | null;
+  scheduleWindowOpenedAt: string | null;
+  /** Promised completion the order is measured against. */
+  expectedCompletionAt: string | null;
+  remainingMinutes: number | null;
+  delayMinutes: number;
+  isDelayed: boolean;
+  suggestedPreparationMinutes: number;
+  fulfilmentEstimate: FulfilmentEstimate | null;
+  agentAssignedAt: string | null;
+  customerArrivedAt: string | null;
+  pickupVerifiedAt: string | null;
+  pickupVerificationMethod: 'OTP' | 'ORDER_REFERENCE' | null;
+  deliveryRecalledAt: string | null;
+  recallReason: string | null;
+  returnedToWorkspaceAt: string | null;
+  stages?: OrderStage[];
   cancelRequestStatus: 'REQUESTED' | 'APPROVED' | 'DECLINED' | null;
   cancelRequestedAt: string | null;
   cancelRequestReason: string | null;
@@ -190,14 +236,18 @@ export interface OrderSummary {
   newOrdersToday: number;
   completedOrders: number;
   completedChangePercent: number | null;
+  delayedOrders: number;
+  timezone: string;
   tabs: { queue: OrderQueue; count: number }[];
 }
 
 /** Page tabs, in the order of the design. */
 export const ORDER_TABS: { key: OrderQueue; label: string }[] = [
   { key: 'ALL', label: 'All' },
+  { key: 'NEW', label: 'New' },
   { key: 'PROCESSING', label: 'Processing' },
   { key: 'ONGOING', label: 'Ongoing' },
+  { key: 'DELAYED', label: 'Delayed' },
   { key: 'UPCOMING', label: 'Upcoming' },
   { key: 'COMPLETED', label: 'Completed' },
   { key: 'CANCELLED', label: 'Cancelled' },

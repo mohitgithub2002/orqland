@@ -31,12 +31,14 @@ export const STEPS = [
   { key: 'DELIVERED', label: 'Delivered' },
 ];
 
-type StepAction = 'markArriving' | 'confirmPickup' | 'startTransit' | 'complete';
+type StepAction = 'markArriving' | 'confirmPickup' | 'startTransit' | 'complete' | 'returnToOrigin';
 export const NEXT_STEP: Record<string, { label: string; action: StepAction; hint: string }> = {
   ACCEPTED: { label: 'I’m heading to pickup', action: 'markArriving', hint: 'Lets the workspace know you are on your way.' },
   ARRIVING_AT_PICKUP: { label: 'Confirm pickup', action: 'confirmPickup', hint: 'Check the order number with the workspace before you leave.' },
   PICKED_UP: { label: 'Start trip to customer', action: 'startTransit', hint: 'Your route is recorded for distance and earnings.' },
   IN_TRANSIT: { label: 'Complete delivery', action: 'complete', hint: 'Get the customer’s 4-digit code and collect payment if due.' },
+  // The workspace cancelled the live delivery: bring the goods back; confirmed at the pickup point (same geofence).
+  RECALLED: { label: 'I’ve returned the order', action: 'returnToOrigin', hint: 'Hand the order back to the workspace — confirm at the pickup point.' },
 };
 
 /** Mirrors DELIVERY_PICKUP_GEOFENCE_METERS / DELIVERY_PICKUP_GEOFENCE_MAX_ACCURACY_M on the engine. */
@@ -68,17 +70,18 @@ export function ActiveJob({ task: t, tracking, onFinished }: { task: DeliveryTas
   const markArriving = useRunAction('markArriving');
   const confirmPickup = useRunAction('confirmPickup');
   const startTransit = useRunAction('startTransit');
+  const returnToOrigin = useRunAction('returnToOrigin');
   const trace = useRunTrace(['PICKED_UP', 'IN_TRANSIT'].includes(t.status) ? t.id : null);
   const [completing, setCompleting] = useState(false);
   const [failing, setFailing] = useState(false);
   const next = NEXT_STEP[t.status];
   const st = metaOf(TASK_STATUS, t.status);
-  const beforePickup = ['ACCEPTED', 'ARRIVING_AT_PICKUP'].includes(t.status);
+  const beforePickup = ['ACCEPTED', 'ARRIVING_AT_PICKUP', 'RECALLED'].includes(t.status);
   const here = tracking.position ? { lat: Number(tracking.position.lat.toFixed(6)), lng: Number(tracking.position.lng.toFixed(6)) } : {};
   const accuracy = tracking.position?.accuracy;
-  const gate = next?.action === 'confirmPickup' ? pickupGate(t, tracking) : null;
-  const pending = markArriving.isPending || confirmPickup.isPending || startTransit.isPending;
-  const error = markArriving.error ?? confirmPickup.error ?? startTransit.error;
+  const gate = next?.action === 'confirmPickup' || next?.action === 'returnToOrigin' ? pickupGate(t, tracking) : null;
+  const pending = markArriving.isPending || confirmPickup.isPending || startTransit.isPending || returnToOrigin.isPending;
+  const error = markArriving.error ?? confirmPickup.error ?? startTransit.error ?? returnToOrigin.error;
 
   const points: MapPoint[] = [];
   if (t.pickupLat !== null && t.pickupLng !== null) points.push({ id: 'p', lat: t.pickupLat, lng: t.pickupLng, kind: 'pickup', label: 'Pickup', selected: beforePickup });
@@ -89,7 +92,7 @@ export function ActiveJob({ task: t, tracking, onFinished }: { task: DeliveryTas
   const runNext = () => {
     if (!next) return;
     if (next.action === 'complete') return setCompleting(true);
-    const m = next.action === 'markArriving' ? markArriving : next.action === 'confirmPickup' ? confirmPickup : startTransit;
+    const m = next.action === 'markArriving' ? markArriving : next.action === 'confirmPickup' ? confirmPickup : next.action === 'returnToOrigin' ? returnToOrigin : startTransit;
     m.mutate({ taskId: t.id, ...here, ...(accuracy !== null && accuracy !== undefined ? { accuracyM: Math.round(accuracy) } : {}) });
   };
 
@@ -120,7 +123,13 @@ export function ActiveJob({ task: t, tracking, onFinished }: { task: DeliveryTas
           </div>
           <StatusDot tone={st.tone} label={st.label} className="text-[12px]" />
         </div>
-        <StepTracker steps={STEPS} current={t.status} />
+        {t.status === 'RECALLED' ? (
+          <p role="alert" className="rounded-xl bg-red-50 px-3 py-2.5 text-[13px] text-red-800">
+            <span className="font-semibold">Delivery cancelled by the workspace.</span> {t.recallReason ?? ''} Bring the order back to the pickup point.
+          </p>
+        ) : (
+          <StepTracker steps={STEPS} current={t.status} />
+        )}
 
         <ul className="divide-y divide-border rounded-xl border border-border text-[13px]">
           <li className="flex items-start gap-3 p-3">

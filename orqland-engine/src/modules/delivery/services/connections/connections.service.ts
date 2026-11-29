@@ -338,9 +338,7 @@ export class ConnectionsService {
       return row;
     });
 
-    const [space] = await this.db.select({ ownerId: orqspaces.ownerId }).from(orqspaces).where(eq(orqspaces.id, connection.orqspaceId));
-    await this.notifier.send({
-      userId: space.ownerId,
+    await this.notifier.sendToWorkspace(connection.orqspaceId, {
       type: input.accept ? 'CONNECTION_ACCEPTED' : 'CONNECTION_DECLINED',
       title: input.accept ? 'Delivery agent connected' : 'Delivery invitation declined',
       body: `Connection ${connection.id.slice(0, 8)} is now ${updated.status}.`,
@@ -351,11 +349,9 @@ export class ConnectionsService {
   async disconnectByAgent(user: AuthUser, input: ConnectionReasonInput): Promise<AgentConnectionType> {
     const connection = await this.load(input.connectionId);
     if (connection.agentUserId !== user.id) throw new NotFoundException('Connection not found');
-    const [space] = await this.db.select({ ownerId: orqspaces.ownerId }).from(orqspaces).where(eq(orqspaces.id, connection.orqspaceId));
     if (input.afterActiveDeliveries && (await this.openTaskCount(this.db, connection)) > 0) {
       const requested = await this.requestDisconnect(connection, user.id, 'AGENT', input.reason);
-      await this.notifier.send({
-        userId: space.ownerId,
+      await this.notifier.sendToWorkspace(connection.orqspaceId, {
         type: 'CONNECTION_DISCONNECT_REQUESTED',
         title: 'A delivery agent requested disconnection',
         body: `New deliveries are no longer offered to this agent. The connection closes after their active deliveries. ${input.reason}`,
@@ -363,8 +359,7 @@ export class ConnectionsService {
       return requested;
     }
     const updated = await this.disconnect(connection, user.id, 'AGENT', input.reason);
-    await this.notifier.send({
-      userId: space.ownerId,
+    await this.notifier.sendToWorkspace(connection.orqspaceId, {
       type: 'CONNECTION_DISCONNECTED',
       title: 'A delivery agent disconnected',
       body: input.reason,
@@ -432,11 +427,9 @@ export class ConnectionsService {
           { completingRequest: true },
         );
         completed++;
-        const [space] = await this.db.select({ ownerId: orqspaces.ownerId, name: orqspaces.name }).from(orqspaces).where(eq(orqspaces.id, connection.orqspaceId));
-        await this.notifier.sendMany([
-          { userId: connection.agentUserId, type: 'CONNECTION_DISCONNECTED', title: `Disconnected from ${space.name}`, body: 'Your pending disconnection is complete.' },
-          { userId: space.ownerId, type: 'CONNECTION_DISCONNECTED', title: 'Delivery agent disconnected', body: 'The pending disconnection is complete.' },
-        ]);
+        const [space] = await this.db.select({ name: orqspaces.name }).from(orqspaces).where(eq(orqspaces.id, connection.orqspaceId));
+        await this.notifier.send({ userId: connection.agentUserId, type: 'CONNECTION_DISCONNECTED', title: `Disconnected from ${space.name}`, body: 'Your pending disconnection is complete.' });
+        await this.notifier.sendToWorkspace(connection.orqspaceId, { type: 'CONNECTION_DISCONNECTED', title: 'Delivery agent disconnected', body: 'The pending disconnection is complete.' });
       } catch {
         // A new task slipped in or another instance completed it — the next run retries.
       }

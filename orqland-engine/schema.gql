@@ -201,6 +201,78 @@ enum AssignmentType {
   MANUAL
 }
 
+input AvailabilityLocationInput {
+  accuracyM: Float
+  heading: Float
+  lat: Float
+  lng: Float
+  recordedAt: DateTime
+  speedMps: Float
+}
+
+input BookServiceInput {
+  addressId: ID
+  guests: Int! = 1
+  idempotencyKey: String!
+  listingId: ID!
+  note: String
+  paymentMethod: OrderPaymentMethod!
+  requestedEnd: DateTime
+  requestedStart: DateTime
+  slotId: ID
+}
+
+input BookSessionInput {
+  guests: Int! = 1
+  idempotencyKey: String!
+  note: String
+  paymentMethod: OrderPaymentMethod!
+  sessionId: ID!
+}
+
+input BookingActionInput {
+  bookingId: ID!
+  note: String
+}
+
+type BookingEvent {
+  actorRole: ActorRole!
+  createdAt: DateTime!
+  fromStatus: ServiceBookingStatus
+  id: ID!
+  reason: String
+  toStatus: ServiceBookingStatus!
+}
+
+enum BookingQueue {
+  ALL
+  CANCELLED
+  COMPLETED
+  ONGOING
+  REQUESTS
+  TODAY
+  UPCOMING
+}
+
+type BookingQueueCount {
+  count: Int!
+  queue: String!
+}
+
+input BookingReasonInput {
+  bookingId: ID!
+  reason: String!
+}
+
+type BookingSummary {
+  completed: Int!
+  ongoing: Int!
+  requests: Int!
+  tabs: [BookingQueueCount!]!
+  today: Int!
+  totalSales: String!
+}
+
 type BuyerSnapshot {
   email: String
   name: String!
@@ -299,6 +371,12 @@ type CodSummary {
   settled: String!
 }
 
+input CompleteBookingInput {
+  bookingId: ID!
+  note: String
+  paymentCollected: Boolean
+}
+
 input CompleteDeliveryInput {
   codCollectedAmount: String
   codMethod: CodCollectionMethod
@@ -312,6 +390,18 @@ input CompleteDeliveryInput {
   taskId: ID!
 }
 
+input ConfirmCustomerPickupInput {
+  code: String
+  note: String
+  orderId: ID!
+  orderReference: String
+}
+
+input ConfirmRentalReturnInput {
+  rentalId: ID!
+  returnedAt: DateTime
+}
+
 input ConnectionReasonInput {
   afterActiveDeliveries: Boolean = false
   connectionId: ID!
@@ -321,6 +411,23 @@ input ConnectionReasonInput {
 input CostReportInput {
   orqspaceId: ID!
   periodMonth: String!
+}
+
+input CreateServiceSessionInput {
+  capacity: Int!
+  description: String
+  endsAt: DateTime!
+  listingId: ID!
+  meetingLink: String
+  seatPrice: String
+  startsAt: DateTime!
+  title: String
+}
+
+input CreateServiceSlotsInput {
+  capacity: Int! = 1
+  listingId: ID!
+  startTimes: [DateTime!]!
 }
 
 input CreateSupportTicketInput {
@@ -388,6 +495,7 @@ enum DeliveryAgentStatus {
 type DeliveryAgentSummary {
   activeTaskCount: Int!
   agentStatus: DeliveryAgentStatus!
+  atCapacity: Boolean!
   availability: DeliveryAgentAvailability!
   avatar: String
   displayName: String!
@@ -395,6 +503,7 @@ type DeliveryAgentSummary {
   lastLat: Float
   lastLng: Float
   lastLocationAt: DateTime
+  maxConcurrentTasks: Int!
   orqUserId: String!
   phone: String
   userId: ID!
@@ -559,6 +668,7 @@ type DeliveryTask {
   dropoffLng: Float
   dropoffSnapshot: AddressSnapshot
   estimatedDistanceKm: String
+  estimatedDurationMinutes: Int
   estimatedEarnings: String
   events: [DeliveryStatusEvent!]!
   failedAt: DateTime
@@ -580,7 +690,11 @@ type DeliveryTask {
   podRecipientName: String
   podType: ProofOfDeliveryType
   ratePerKmSnapshot: String
+  recallReason: String
+  recalledAt: DateTime
   requiresOtp: Boolean!
+  returnedAt: DateTime
+  routeSource: String
   selfStaffName: String
   selfStaffPhone: String
   status: DeliveryTaskStatus!
@@ -605,6 +719,7 @@ enum DeliveryTaskStatus {
   OFFERED
   PENDING_ASSIGNMENT
   PICKED_UP
+  RECALLED
   RETURNED_TO_ORIGIN
 }
 
@@ -649,6 +764,23 @@ input FailDeliveryInput {
   lng: Float
   reason: String!
   taskId: ID!
+}
+
+type FulfilmentEstimate {
+  assignmentMinutes: Int!
+  distanceKm: Float
+  handoverMinutes: Int!
+  preparationMinutes: Int!
+  routeSource: String!
+  totalMinutes: Int!
+  travelMinutes: Int!
+}
+
+input InspectRentalInput {
+  condition: String!
+  damageAmount: String
+  notes: String
+  rentalId: ID!
 }
 
 input InviteDeliveryAgentInput {
@@ -733,22 +865,41 @@ input MarkOrderReturnedInput {
 }
 
 type Mutation {
+  acceptBooking(input: BookingActionInput!): ServiceBooking!
   acceptDeliveryOffer(input: OfferResponseInput!): DeliveryTask!
   acceptOrder(input: AcceptOrderInput!): Order!
+  acceptRental(input: RentalActionInput!): Rental!
+  addWorkspaceAdmin(input: WorkspaceAdminInput!): [WorkspaceAdmin!]!
   adjustDeliveryEarning(input: AdjustEarningInput!): DeliveryEarning!
   approveDeliveryEarning(input: ApproveEarningInput!): DeliveryEarning!
   approveOrderCancellation(input: OrderActionInput!): Order!
   approveOrderRefund(input: ApproveRefundInput!): Order!
   attachOrderInvoice(fileId: ID!, orderId: ID!): OrderDocument!
+  bookService(input: BookServiceInput!): ServiceBooking!
+  bookSessionSeat(input: BookSessionInput!): ServiceBooking!
+  cancelBookingByWorkspace(input: BookingReasonInput!): ServiceBooking!
   cancelDeliveryAgentInvite(input: ConnectionReasonInput!): AgentConnection!
   cancelDeliveryTask(input: TaskReasonInput!): DeliveryTask!
   cancelMyOrder(input: OrderReasonInput!): Order!
+  cancelMyRental(input: RentalReasonInput!): Rental!
+  cancelMyServiceBooking(input: BookingReasonInput!): ServiceBooking!
   cancelOrderByWorkspace(input: OrderReasonInput!): Order!
+  cancelRentalByWorkspace(input: RentalReasonInput!): Rental!
+  cancelServiceSession(input: SessionReasonInput!): ServiceSession!
   changeMyDeliveryVehicle(input: ChangeVehicleInput!): DeliveryAgentProfile!
+  closeRentalEarly(input: RentalActionInput!): Rental!
+  closeServiceSlot(slotId: ID!): ServiceSlot!
   closeSupportTicket(ticketId: ID!): SupportTicket!
+  completeBookingService(input: CompleteBookingInput!): ServiceBooking!
   completeDelivery(input: CompleteDeliveryInput!): DeliveryTask!
-  confirmCustomerPickup(input: OrderActionInput!): Order!
+  completeServiceSession(input: SessionActionInput!): ServiceSession!
+  confirmCustomerPickup(input: ConfirmCustomerPickupInput!): Order!
   confirmDeliveryPickup(input: TaskActionInput!): DeliveryTask!
+  confirmDeliveryReturned(input: TaskActionInput!): DeliveryTask!
+  confirmRentalHandover(input: RentalActionInput!): Rental!
+  confirmRentalReturn(input: ConfirmRentalReturnInput!): Rental!
+  createServiceSession(input: CreateServiceSessionInput!): ServiceSession!
+  createServiceSlots(input: CreateServiceSlotsInput!): [ServiceSlot!]!
   createSupportTicket(input: CreateSupportTicketInput!): SupportTicket!
   decideDeliveryAgentReview(input: AdminReviewDecisionInput!): DeliveryAgentProfile!
   declineDeliveryOffer(input: OfferResponseInput!): Boolean!
@@ -759,40 +910,74 @@ type Mutation {
   dispatchOrder(input: DispatchOrderInput!): DeliveryTask!
   extendOrderPreparation(input: ExtendPreparationInput!): Order!
   failDelivery(input: FailDeliveryInput!): DeliveryTask!
+  inspectRental(input: InspectRentalInput!): Rental!
   inviteDeliveryAgent(input: InviteDeliveryAgentInput!): AgentConnection!
+  markArrivedAtCustomer(input: BookingActionInput!): ServiceBooking!
+  markArrivedForBooking(input: BookingActionInput!): ServiceBooking!
+  markArrivedForPickup(input: OrderActionInput!): Order!
   markArrivingAtPickup(input: TaskActionInput!): DeliveryTask!
+  markBookingCustomerArrived(input: BookingActionInput!): ServiceBooking!
+  markBookingNoShow(input: BookingActionInput!): ServiceBooking!
+  markBookingPaid(input: BookingActionInput!): ServiceBooking!
+  markBookingReady(input: BookingActionInput!): ServiceBooking!
   markDeliveryEarningsPaid(input: MarkEarningsPaidInput!): [DeliveryEarning!]!
   markDeliveryNotificationsRead(ids: [ID!]! = []): Int!
   markOrderAwaitingPickup(input: OrderActionInput!): Order!
   markOrderReady(input: OrderActionInput!): Order!
   markOrderReturned(input: MarkOrderReturnedInput!): Order!
+  markRentalPaid(input: RentalActionInput!): Rental!
   overrideDeliveryAsDelivered(input: TaskReasonInput!): DeliveryTask!
   placeOrder(input: PlaceOrderInput!): PlaceOrderResult!
+  proposeBookingTime(input: ProposeBookingTimeInput!): ServiceBooking!
+  proposeMyBookingTime(input: ProposeBookingTimeInput!): ServiceBooking!
+  publishServiceSession(input: SessionActionInput!): ServiceSession!
   reassignDeliveryTask(input: ReassignTaskInput!): DeliveryTask!
+  recallDelivery(input: TaskReasonInput!): DeliveryTask!
   recordCodSettlement(input: RecordCodSettlementInput!): CodRecord!
   recordMyLocation(input: LocationPingInput!): LocationPingResult!
   recordOrderPayment(input: RecordOrderPaymentInput!): Order!
   registerAsDeliveryAgent(input: RegisterDeliveryAgentInput!): DeliveryAgentProfile!
   reinstateDeliveryAgent(input: AdminAgentActionInput!): DeliveryAgentProfile!
+  rejectBooking(input: BookingReasonInput!): ServiceBooking!
   rejectOrder(input: OrderReasonInput!): Order!
+  rejectRental(input: RentalReasonInput!): Rental!
+  removeWorkspaceAdmin(input: RemoveWorkspaceAdminInput!): [WorkspaceAdmin!]!
   reopenOrderForFulfilment(input: OrderActionInput!): Order!
   replyToSupportTicket(input: ReplySupportTicketInput!): SupportMessage!
   replyToSupportTicketAsSupport(input: ReplySupportTicketInput!): SupportMessage!
+  requestEarlyRentalReturn(input: RentalActionInput!): Rental!
   requestOrderReturn(input: OrderReasonInput!): Order!
+  requestRental(input: RequestRentalInput!): Rental!
+  requestRentalExtension(input: RequestRentalExtensionInput!): Rental!
   resolveCodRecord(input: ResolveCodInput!): CodRecord!
+  respondToCustomerProposal(input: RespondToProposalInput!): ServiceBooking!
   respondToDeliveryInvitation(input: RespondToInvitationInput!): AgentConnection!
+  respondToRentalExtension(input: RespondToExtensionInput!): Rental!
+  respondToWorkspaceProposal(input: RespondToProposalInput!): ServiceBooking!
   returnDeliveryToOrigin(input: TaskActionInput!): DeliveryTask!
   reverifyMyDeliveryKyc(input: ReverifyKycInput!): DeliveryAgentProfile!
   scheduleOrderReturnPickup(input: ScheduleReturnPickupInput!): Order!
-  setMyAvailability(availability: AgentAvailabilityChoice!): DeliveryAgentProfile!
+  sendSessionReminders(input: SessionActionInput!): ServiceSession!
+  setMyAvailability(availability: AgentAvailabilityChoice!, location: AvailabilityLocationInput): DeliveryAgentProfile!
   setNotificationPreference(enabled: Boolean!, type: String!): [NotificationPreference!]!
+  setProductPreparationTime(input: SetPreparationTimeInput!): [ProductPreparationTime!]!
+  setSessionMeetingLink(input: SessionMeetingLinkInput!): ServiceSession!
+  startBookingPreparation(input: StartBookingPreparationInput!): ServiceBooking!
+  startBookingService(input: BookingActionInput!): ServiceBooking!
+  startBookingTravel(input: BookingActionInput!): ServiceBooking!
   startDeliveryTransit(input: TaskActionInput!): DeliveryTask!
   startPreparingOrder(input: StartPreparationInput!): Order!
+  startRentalDelivery(input: RentalActionInput!): Rental!
+  startRentalReturnPickup(input: RentalActionInput!): Rental!
+  startServiceSession(input: SessionActionInput!): ServiceSession!
+  startSessionPreparation(input: SessionActionInput!): ServiceSession!
   suspendDeliveryAgent(input: AdminAgentActionInput!): DeliveryAgentProfile!
   updateDeliveryAgentRate(input: UpdateConnectionRateInput!): AgentConnection!
   updateOrqspaceDeliverySettings(input: UpdateDeliverySettingsInput!): OrqspaceDeliverySettings!
   updateSelfDelivery(input: SelfDeliveryUpdateInput!): DeliveryTask!
   updateSupportTicket(input: UpdateSupportTicketInput!): SupportTicket!
+  upsertRentalOffering(input: UpsertRentalOfferingInput!): RentalOffering!
+  upsertServiceOffering(input: UpsertServiceOfferingInput!): ServiceOffering!
   withdrawDeliveryAgentDisconnectRequest(connectionId: ID!): AgentConnection!
   withdrawWorkspaceDisconnectRequest(connectionId: ID!): AgentConnection!
 }
@@ -880,6 +1065,7 @@ type OperationsTrendPoint {
 
 type Order {
   acceptedAt: DateTime
+  agentAssignedAt: DateTime
   allowedNextStatuses: [OrderStatus!]!
   amountPaid: String
   buyerSnapshot: BuyerSnapshot!
@@ -894,20 +1080,27 @@ type Order {
   completedAt: DateTime
   createdAt: DateTime!
   currency: String!
+  customerArrivedAt: DateTime
   customerId: ID!
   customerNote: String
+  delayMinutes: Int!
   deliveredAt: DateTime
   delivery: DeliveryTask
   deliveryAddressSnapshot: AddressSnapshot
   deliveryFee: String!
   deliveryOtp: String
+  deliveryRecalledAt: DateTime
+  deliveryType: OrderDeliveryType!
   discountTotal: String!
   dispatchedAt: DateTime
   distanceFromPickupKm: Float
+  expectedCompletionAt: DateTime
+  fulfilmentEstimate: FulfilmentEstimate
   fulfilmentMethod: OrderFulfilmentMethod
   history: [OrderStatusHistoryEntry!]!
   id: ID!
   invoice: OrderDocument
+  isDelayed: Boolean!
   itemCount: Int!
   items: [OrderItem!]!
   orderNumber: String!
@@ -917,16 +1110,28 @@ type Order {
   paymentMethod: OrderPaymentMethod!
   paymentStatus: OrderPaymentStatus!
   payments: [OrderPayment!]!
+  pickupCode: String
+  pickupVerificationMethod: String
+  pickupVerifiedAt: DateTime
   preparationDueAt: DateTime
   preparationMinutes: Int
   preparingAt: DateTime
   readyAt: DateTime
+  recallReason: String
   rejectionReason: String
+  remainingMinutes: Int
   requestedFulfilment: OrderRequestedFulfilment!
   returnPickupDate: String
   returnWindowEndsAt: DateTime
+  returnedToWorkspaceAt: DateTime
+  scheduleConfirmedAt: DateTime
+  scheduleWindowOpenedAt: DateTime
+  scheduleWindowOpensAt: DateTime
   scheduledFor: DateTime
+  stages: [OrderStage!]!
   subtotalBase: String!
+  suggestedPreparationMinutes: Int!
+  timezone: String!
   totalAmount: String!
   totalGst: String!
   updatedAt: DateTime!
@@ -936,6 +1141,13 @@ type Order {
 input OrderActionInput {
   note: String
   orderId: ID!
+}
+
+enum OrderDeliveryType {
+  PICKUP
+  SCHEDULED_DELIVERY
+  SCHEDULED_PICKUP
+  STANDARD_DELIVERY
 }
 
 type OrderDocument {
@@ -1020,6 +1232,7 @@ enum OrderQueue {
   CANCELLED
   CANCEL_REQUESTS
   COMPLETED
+  DELAYED
   NEW
   ONGOING
   PROCESSING
@@ -1042,12 +1255,21 @@ enum OrderRequestedFulfilment {
   PICKUP
 }
 
+type OrderStage {
+  at: DateTime
+  description: String
+  key: String!
+  label: String!
+  state: String!
+}
+
 enum OrderStatus {
   ACCEPTED
   AWAITING_CUSTOMER_PICKUP
   CANCELLED
   DELIVERED
   DELIVERY_FAILED
+  DELIVERY_RECALLED
   OUT_FOR_DELIVERY
   PICKED_UP
   PLACED
@@ -1076,11 +1298,21 @@ type OrderStatusHistoryEntry {
 type OrderSummary {
   completedChangePercent: Float
   completedOrders: Int!
+  delayedOrders: Int!
   newOrdersToday: Int!
   ongoingOrders: Int!
   tabs: [OrderQueueCount!]!
+  timezone: String!
   totalSales: String!
   totalSalesChangePercent: Float
+}
+
+input OrqspaceBookingsFilterInput {
+  orqspaceId: ID!
+  page: Int! = 1
+  pageSize: Int! = 12
+  queue: BookingQueue
+  search: String
 }
 
 type OrqspaceDeliverySettings {
@@ -1109,6 +1341,13 @@ input OrqspaceOrdersFilterInput {
   queue: OrderQueue
   search: String
   statuses: [OrderStatus!]
+}
+
+input OrqspaceRentalsFilterInput {
+  orqspaceId: ID!
+  page: Int! = 1
+  pageSize: Int! = 12
+  queue: RentalQueue
 }
 
 input PickupAddressInput {
@@ -1169,6 +1408,14 @@ type PlatformDeliveryAgentPage {
   total: Int!
 }
 
+type ProductPreparationTime {
+  effectiveMinutes: Int!
+  imageUrl: String
+  listingId: ID!
+  preparationMinutes: Int
+  title: String!
+}
+
 enum ProofOfDeliveryType {
   ADMIN_OVERRIDE
   OTP
@@ -1176,7 +1423,17 @@ enum ProofOfDeliveryType {
   SIGNATURE_NAME
 }
 
+input ProposeBookingTimeInput {
+  bookingId: ID!
+  end: DateTime
+  note: String
+  slotId: ID
+  start: DateTime
+}
+
 type Query {
+  bookableServices(orqspaceId: ID!): [ServiceOffering!]!
+  bookableSessions(orqspaceId: ID!): [ServiceSession!]!
   deliveryTaskTrace(taskId: ID!): [LocationPoint!]!
   myCheckoutAddresses: [CheckoutAddress!]!
   myDeliveryAgentProfile: DeliveryAgentProfile
@@ -1192,8 +1449,15 @@ type Query {
   myNotificationPreferences: [NotificationPreference!]!
   myOrder(orderId: ID!): Order!
   myOrders(filter: MyOrdersFilterInput): OrderPage!
+  myRental(rentalId: ID!): Rental!
+  myRentals: RentalPage!
+  myServiceBooking(bookingId: ID!): ServiceBooking!
+  myServiceBookings(page: Int! = 1): ServiceBookingPage!
   mySupportTicket(ticketId: ID!): SupportTicket!
   mySupportTickets: [SupportTicket!]!
+  orqspaceBooking(bookingId: ID!): ServiceBooking!
+  orqspaceBookingSummary(orqspaceId: ID!): BookingSummary!
+  orqspaceBookings(filter: OrqspaceBookingsFilterInput!): ServiceBookingPage!
   orqspaceCodRecords(filter: CodFilterInput!): [CodRecord!]!
   orqspaceCodSummary(orqspaceId: ID!): CodSummary!
   orqspaceDeliveryAgents(filter: WorkspaceConnectionsFilterInput!): [AgentConnection!]!
@@ -1209,12 +1473,24 @@ type Query {
   orqspaceOrderCounts(orqspaceId: ID!): [OrderStatusCount!]!
   orqspaceOrderSummary(orqspaceId: ID!): OrderSummary!
   orqspaceOrders(filter: OrqspaceOrdersFilterInput!): OrderPage!
+  orqspacePreparationTimes(orqspaceId: ID!): [ProductPreparationTime!]!
+  orqspaceRental(rentalId: ID!): Rental!
+  orqspaceRentalOfferings(orqspaceId: ID!): [RentalOffering!]!
+  orqspaceRentalSummary(orqspaceId: ID!): RentalSummary!
+  orqspaceRentals(filter: OrqspaceRentalsFilterInput!): RentalPage!
+  orqspaceServiceOfferings(orqspaceId: ID!): [ServiceOffering!]!
+  orqspaceServiceSession(sessionId: ID!): ServiceSession!
+  orqspaceServiceSessions(includePast: Boolean! = false, orqspaceId: ID!): [ServiceSession!]!
+  orqspaceServiceSlots(from: DateTime!, listingId: ID!, to: DateTime!): [ServiceSlot!]!
   platformDeliveryAgent(userId: ID!): PlatformDeliveryAgent!
   platformDeliveryAgents(filter: PlatformAgentsFilterInput!): PlatformDeliveryAgentPage!
   platformSupportTicket(ticketId: ID!): SupportTicket!
   platformSupportTickets(filter: SupportTicketsFilterInput!): SupportTicketPage!
+  rentableItems(orqspaceId: ID!): [RentalOffering!]!
   runHome: RunHome!
   searchDeliveryAgent(input: SearchDeliveryAgentInput!): AgentSearchResult!
+  serviceSlots(from: DateTime!, listingId: ID!, to: DateTime!): [ServiceSlot!]!
+  workspaceAdmins(orqspaceId: ID!): [WorkspaceAdmin!]!
 }
 
 input ReassignTaskInput {
@@ -1253,6 +1529,184 @@ input RegisterDeliveryAgentInput {
   vehicleRcFileId: ID
 }
 
+input RemoveWorkspaceAdminInput {
+  orqspaceId: ID!
+  userId: ID!
+}
+
+type Rental {
+  acceptedAt: DateTime
+  actions: [String!]!
+  addressSnapshot: AddressSnapshot
+  adjustmentAmount: String!
+  baseAmount: String!
+  cancellationReason: String
+  cancelledAt: DateTime
+  completedAt: DateTime
+  createdAt: DateTime!
+  customerId: ID!
+  customerNote: String
+  customerSnapshot: BuyerSnapshot!
+  damageAmount: String!
+  deliveryStartedAt: DateTime
+  depositAmount: String!
+  earlyClosureNote: String
+  earlyClosureRequestedAt: DateTime
+  earlyClosureRequestedByRole: ActorRole
+  endAt: DateTime!
+  events: [RentalEvent!]!
+  extensionAmount: String!
+  finalAmount: String
+  handedOverAt: DateTime
+  handoverMethod: RentalHandoverMethod!
+  id: ID!
+  imageUrl: String
+  inspectedAt: DateTime
+  inspectionNotes: String
+  isOverdue: Boolean!
+  itemCondition: String
+  lateFeeAmount: String!
+  listingId: ID
+  mode: RentalMode!
+  originalEndAt: DateTime!
+  orqspaceId: ID!
+  overdueMinutes: Int!
+  paymentMethod: OrderPaymentMethod!
+  paymentStatus: String!
+  pendingExtension: RentalExtensionRequest
+  quantity: Int!
+  rateAmount: String!
+  rateUnit: RentalRateUnit!
+  rejectionReason: String
+  remainingMinutes: Int
+  rentalNumber: String!
+  returnMethod: RentalReturnMethod!
+  returnPickupStartedAt: DateTime
+  returnedAt: DateTime
+  startAt: DateTime!
+  status: RentalStatus!
+  statusTitle: String!
+  title: String!
+  totalAmount: String!
+  units: Int!
+  updatedAt: DateTime!
+  variantLabel: String
+}
+
+input RentalActionInput {
+  note: String
+  rentalId: ID!
+}
+
+type RentalEvent {
+  actorRole: ActorRole!
+  createdAt: DateTime!
+  fromStatus: RentalStatus
+  id: ID!
+  reason: String
+  toStatus: RentalStatus!
+}
+
+type RentalExtensionRequest {
+  additionalAmount: String!
+  currentEndAt: DateTime!
+  id: ID!
+  note: String
+  requestedAt: DateTime!
+  requestedEndAt: DateTime!
+  respondedAt: DateTime
+  responseNote: String
+  status: String!
+}
+
+enum RentalHandoverMethod {
+  CUSTOMER_PICKUP
+  SELLER_DELIVERY
+}
+
+enum RentalMode {
+  INSTANT
+  SCHEDULED
+}
+
+type RentalOffering {
+  allowInstant: Boolean!
+  allowScheduled: Boolean!
+  configured: Boolean!
+  depositAmount: String!
+  imageUrl: String
+  isActive: Boolean!
+  lateFeePerUnit: String!
+  listingId: ID!
+  maxUnits: Int!
+  minUnits: Int!
+  offersDelivery: Boolean!
+  offersPickupReturn: Boolean!
+  orqspaceId: ID!
+  rate: String!
+  rateUnit: RentalRateUnit!
+  stock: Int
+  title: String!
+}
+
+type RentalPage {
+  items: [Rental!]!
+  page: Int!
+  pageSize: Int!
+  total: Int!
+}
+
+enum RentalQueue {
+  ACTIVE
+  ALL
+  CANCELLED
+  COMPLETED
+  OVERDUE
+  REQUESTS
+  RETURNS
+  UPCOMING
+}
+
+type RentalQueueCount {
+  count: Int!
+  queue: String!
+}
+
+enum RentalRateUnit {
+  DAY
+  HOUR
+}
+
+input RentalReasonInput {
+  reason: String!
+  rentalId: ID!
+}
+
+enum RentalReturnMethod {
+  CUSTOMER_RETURN
+  SELLER_PICKUP
+}
+
+enum RentalStatus {
+  ACTIVE
+  CANCELLED
+  COMPLETED
+  CONFIRMED
+  OUT_FOR_DELIVERY
+  REJECTED
+  REQUESTED
+  RETURNED
+  RETURN_PICKUP
+}
+
+type RentalSummary {
+  active: Int!
+  overdue: Int!
+  requests: Int!
+  tabs: [RentalQueueCount!]!
+  totalRevenue: String!
+}
+
 input ReplySupportTicketInput {
   attachmentFileIds: [ID!]
   attachmentUrls: [String!]
@@ -1261,15 +1715,49 @@ input ReplySupportTicketInput {
   ticketId: ID!
 }
 
+input RequestRentalExtensionInput {
+  newEndAt: DateTime!
+  note: String
+  rentalId: ID!
+}
+
+input RequestRentalInput {
+  addressId: ID
+  endAt: DateTime!
+  handoverMethod: RentalHandoverMethod!
+  idempotencyKey: String!
+  listingId: ID!
+  mode: RentalMode!
+  note: String
+  paymentMethod: OrderPaymentMethod!
+  quantity: Int! = 1
+  returnMethod: RentalReturnMethod!
+  startAt: DateTime!
+  variantId: ID
+}
+
 input ResolveCodInput {
   codRecordId: ID!
   reason: String!
   resolution: CodResolution!
 }
 
+input RespondToExtensionInput {
+  additionalAmount: String
+  approve: Boolean!
+  note: String
+  rentalId: ID!
+}
+
 input RespondToInvitationInput {
   accept: Boolean!
   connectionId: ID!
+}
+
+input RespondToProposalInput {
+  accept: Boolean!
+  bookingId: ID!
+  note: String
 }
 
 input ReverifyKycInput {
@@ -1307,6 +1795,207 @@ input SelfDeliveryUpdateInput {
   taskId: ID!
 }
 
+type ServiceBooking {
+  acceptedAt: DateTime
+  actions: [String!]!
+  arrivedAt: DateTime
+  bookingNumber: String!
+  cancellationReason: String
+  cancelledAt: DateTime
+  cancelledByRole: ActorRole
+  completedAt: DateTime
+  confirmedAt: DateTime
+  createdAt: DateTime!
+  currency: String!
+  customerArrivedAt: DateTime
+  customerId: ID!
+  customerNote: String
+  customerSnapshot: BuyerSnapshot!
+  delayMinutes: Int!
+  distanceKm: String
+  durationMinutes: Int!
+  endsAt: DateTime!
+  events: [BookingEvent!]!
+  guests: Int!
+  id: ID!
+  imageUrl: String
+  listingId: ID
+  meetingLink: String
+  mode: ServiceBookingMode!
+  nextStep: ServiceBookingStatus
+  nextStepLabel: String
+  orqspaceId: ID!
+  orqspaceName: String
+  paymentMethod: OrderPaymentMethod!
+  paymentStatus: String!
+  preparationMinutes: Int
+  preparationStartedAt: DateTime
+  priceUnit: String!
+  progress: Float
+  proposalCount: Int!
+  proposalNote: String
+  proposalStatus: String
+  proposedAt: DateTime
+  proposedByRole: ActorRole
+  proposedEnd: DateTime
+  proposedSlotId: ID
+  proposedStart: DateTime
+  readyAt: DateTime
+  rejectionReason: String
+  remainingMinutes: Int
+  requestedEnd: DateTime!
+  requestedStart: DateTime!
+  scheduledEnd: DateTime
+  scheduledStart: DateTime
+  serviceAddress: AddressSnapshot
+  serviceStartedAt: DateTime
+  serviceType: ServiceType!
+  sessionId: ID
+  slotId: ID
+  startsAt: DateTime!
+  status: ServiceBookingStatus!
+  statusTitle: String!
+  supportWindowEndsAt: DateTime
+  title: String!
+  totalAmount: String!
+  travelMinutes: Int
+  travelStartedAt: DateTime
+  unitPrice: String!
+  updatedAt: DateTime!
+}
+
+enum ServiceBookingMode {
+  REQUEST
+  SESSION
+  SLOT
+}
+
+type ServiceBookingPage {
+  items: [ServiceBooking!]!
+  page: Int!
+  pageSize: Int!
+  total: Int!
+}
+
+enum ServiceBookingStatus {
+  ARRIVED
+  CANCELLED
+  COMPLETED
+  CONFIRMED
+  EXPIRED
+  IN_PROGRESS
+  NO_SHOW
+  PENDING
+  PREPARING
+  READY
+  REJECTED
+  TIME_PROPOSED
+  TRAVELLING
+}
+
+type ServiceOffering {
+  allowRequests: Boolean!
+  allowSlotBooking: Boolean!
+  configured: Boolean!
+  durationMinutes: Int!
+  imageUrl: String
+  isActive: Boolean!
+  listingId: ID!
+  maxGuests: Int!
+  orqspaceId: ID!
+  preparationMinutes: Int!
+  price: String!
+  priceUnit: String!
+  serviceRadiusKm: String
+  serviceType: ServiceType!
+  supportWindowHours: Int!
+  title: String!
+}
+
+type ServiceSession {
+  actions: [String!]!
+  available: Int!
+  booked: Int!
+  cancellationReason: String
+  cancelledAt: DateTime
+  capacity: Int!
+  completedAt: DateTime
+  description: String
+  endsAt: DateTime!
+  id: ID!
+  listingId: ID!
+  meetingLink: String
+  meetingLinkAddedAt: DateTime
+  meetingLinkDueAt: DateTime
+  meetingLinkMissing: Boolean!
+  meetingLinkSentAt: DateTime
+  orqspaceId: ID!
+  participants: [ServiceBooking!]!
+  preparationStartedAt: DateTime
+  publishedAt: DateTime
+  remainingMinutes: Int
+  remindersSentAt: DateTime
+  seatPrice: String!
+  serviceType: ServiceType!
+  sessionNumber: String!
+  startedAt: DateTime
+  startsAt: DateTime!
+  status: ServiceSessionStatus!
+  title: String!
+  venue: AddressSnapshot
+}
+
+enum ServiceSessionStatus {
+  CANCELLED
+  COMPLETED
+  DRAFT
+  LIVE
+  PREPARING
+  PUBLISHED
+}
+
+type ServiceSlot {
+  available: Int!
+  booked: Int!
+  capacity: Int!
+  endsAt: DateTime!
+  id: ID!
+  listingId: ID!
+  startsAt: DateTime!
+  status: String!
+}
+
+enum ServiceType {
+  AT_CUSTOMER_LOCATION
+  AT_PROVIDER_LOCATION
+  CONSULTING
+  DINE_IN
+  EVENT
+  ONLINE
+  WORKSHOP
+}
+
+input SessionActionInput {
+  sessionId: ID!
+}
+
+input SessionMeetingLinkInput {
+  meetingLink: String!
+  send: Boolean! = false
+  sessionId: ID!
+}
+
+input SessionReasonInput {
+  reason: String!
+  sessionId: ID!
+}
+
+input SetPreparationTimeInput {
+  listingId: ID!
+  orqspaceId: ID!
+  preparationMinutes: Int
+}
+
 type SlaBreach {
   kind: String!
   minutesOver: Float!
@@ -1315,6 +2004,11 @@ type SlaBreach {
   stage: String!
   targetMinutes: Int!
   taskId: ID
+}
+
+input StartBookingPreparationInput {
+  bookingId: ID!
+  preparationMinutes: Int
 }
 
 input StartPreparationInput {
@@ -1438,6 +2132,34 @@ input UpdateSupportTicketInput {
   ticketId: ID!
 }
 
+input UpsertRentalOfferingInput {
+  allowInstant: Boolean
+  allowScheduled: Boolean
+  depositAmount: String
+  isActive: Boolean
+  lateFeePerUnit: String
+  listingId: ID!
+  maxUnits: Int
+  minUnits: Int
+  offersDelivery: Boolean
+  offersPickupReturn: Boolean
+  rateUnit: RentalRateUnit
+}
+
+input UpsertServiceOfferingInput {
+  allowRequests: Boolean
+  allowSlotBooking: Boolean
+  durationMinutes: Int
+  isActive: Boolean
+  listingId: ID!
+  maxGuests: Int
+  preparationMinutes: Int
+  priceUnit: String
+  serviceRadiusKm: Float
+  serviceType: ServiceType!
+  supportWindowHours: Int
+}
+
 enum VehicleCategory {
   BICYCLE
   CAR
@@ -1446,6 +2168,20 @@ enum VehicleCategory {
   SCOOTER
   THREE_WHEELER
   VAN
+}
+
+type WorkspaceAdmin {
+  addedAt: DateTime
+  displayName: String!
+  orqUserId: String!
+  phone: String
+  role: String!
+  userId: ID!
+}
+
+input WorkspaceAdminInput {
+  orqUserId: String!
+  orqspaceId: ID!
 }
 
 input WorkspaceConnectionsFilterInput {

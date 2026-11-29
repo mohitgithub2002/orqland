@@ -9,7 +9,7 @@ Every module-level requirement of the *ORQLAND Codebase Reference Guide* (Delive
 | Licence number, **required document images**, validity, result | `RegistrationWizard.tsx` (licence front/back photo capture, DOB, vehicle, optional RC) → `POST /delivery/files` → `registerAsDeliveryAgent(licenceFrontFileId, licenceBackFileId, vehicleRcFileId)` · screenshot 13 |
 | Consent | wizard step 3, `@Equals(true)` on the DTO |
 | Surepass verification, mismatch / unavailable handling | `services/kyc/agent-registration.service.ts`, `surepass.client.ts`, `kyc-rules.ts`; application timeline · screenshot 14 |
-| DA fingerprint (HMAC-SHA-256), licence/vehicle fingerprints, encryption at rest | `kyc-crypto.service.ts`; images AES-256-GCM encrypted in `LocalEncryptedFileStorage` |
+| DA fingerprint (HMAC-SHA-256), licence/vehicle fingerprints, encryption at rest | `kyc-crypto.service.ts`; images AES-256-GCM encrypted, stored privately in Firebase Cloud Storage (`delivery/services/files/delivery-file-storage.ts` → `FirebaseCloudStorage`) |
 | Duplicate prevention | partial unique indexes + `assertNoDuplicates` (e2e "rejects the same licence…") |
 | Role granted only when all checks pass; start OFFLINE | `activate()` |
 
@@ -76,4 +76,51 @@ Neutral `ops-theme` (black/white/neutral), status dot + label everywhere, compac
 
 Card actions follow the Figma set: Accept / Decline and **Accept all** (new entries), **Start Preparation** with minutes (upcoming), **+2 Mins** and **Mark as prepared** (processing), **Track**, **Navigate** / **Arrived** for own-staff delivery and **Customer collected** (ongoing), return-window pie and invoice **Browse / Upload** (completed), **Approve Cancel** / Decline (customer cancel requests), return pickup date → **Confirm Pickup** and **Approve Refund** (support).
 
-Not in this round: the service-booking cards (separate bookings pipeline, Q-2) and customer re-schedule / time-change requests — see `MERGE_GUIDE.md` §5.
+The service-booking cards and customer re-schedule requests followed in the next round (below).
+
+## Order lifecycle round (feedback + `Order_lifecycle.pdf`)
+Schema: `docs/SCHEMA_DESIGN.md` §13 (migrations `0004`, `0005`, pending approval). Engine paths are under `orqland-engine/src/modules/`, web paths under `orqland-web/src/features/`.
+
+### Feedback on orders & delivery
+| Feedback | Where | Screens |
+|---|---|---|
+| Order cards: ongoing orders, tracking, analytics (total sales, ongoing, completed) | `orqspaceOrderSummary` (+ `delayedOrders`, `newOrdersToday`); `dashboard/orders/components/OrdersPage.tsx` summary row, **Delayed** card and section, Live badge | 45 |
+| Partners **at capacity** are unselectable | `AgentSummaryType.atCapacity` / `maxConcurrentTasks` (`delivery/services/agents`); disabled rows with “At capacity” in `cards/DeliveryPartner.tsx` and `delivery/components/DispatchDialog.tsx`; the engine also refuses the offer | 46 |
+| **Deliver with own staff**: assign with name + phone; “Track” → **Order Completed** | `dispatch.service.ts` (mode `SELF` requires `selfStaffName` + `selfStaffPhone`; SELF can deliver straight from assignment); own-staff form in `cards/DeliveryPartner.tsx`; `cards/OngoingCard.tsx` shows the staff member and **Order Completed** | 46 |
+| Agent may decline before accepting, never cancel after | `agent-task-actions.service.ts` (no agent cancel after `ACCEPTED`); Run offer card keeps **Decline** only before accepting (`orqlandRun/components/OfferCard.tsx`) | 55 |
+| Only the workspace admin cancels a live order → agent returns the product → reassign or cancel fully; customer sees the free-text reason | `recallDelivery` / `confirmDeliveryReturned` (`dispatch.service.ts`, task `RECALLED`, order `DELIVERY_RECALLED`, geofenced “Returned to workspace” in Run); `reopenOrderForFulfilment` (reassign) or `cancelOrderByWorkspace` (free-text reason, no dropdown, `RECALL_FIRST` while out for delivery); reason on `myOrders/components/MyOrderDetail.tsx` | 46, 53 |
+| Remaining time on each card; **Delayed by X minutes** in red; time set only at Start Preparation | `orders/helpers/order-timing.ts` (+ spec) and `order-timing.service.ts#startPreparationPatch` (fulfilment estimate written once); `cards/TimingBadge.tsx` on every active card; DELAYED queue in `order-queues.ts` | 45, 46 |
+| GPS on to go active | `agent-availability.service.ts#usableFix` (`LOCATION_REQUIRED / STALE / INACCURATE`), offline job for silent agents; Run home gate in `orqlandRun/components/RunHomeView.tsx` | 55 |
+| Scheduled delivery stays in Upcoming until 1 hour before, then Processing | `inScheduleWindow()` in `order-queues.ts`, `orders/jobs/order-schedule.job.ts` (`ORDER_SCHEDULE_LEAD_MINUTES`); countdown on `cards/UpcomingCard.tsx` | 45 |
+| Four delivery types: standard, scheduled, pickup (OTP), scheduled pickup | `deliveryTypeOf()` in `orders/helpers/order-stages.ts`; checkout choice in `myOrders/components/CheckoutSheet.tsx`; pickup OTP: `pickup-code.ts`, `confirmCustomerPickup` (code, or order number fallback), `cards/PickupVerifyDialog.tsx`, code + “I’m at the shop” (`markArrivedForPickup`) on My orders | 46, 53, 56 |
+
+### PDF — product lifecycles A–D and system requirements
+| Requirement | Where | Screens |
+|---|---|---|
+| Lifecycles A standard delivery · B scheduled delivery · C pickup · D scheduled pickup, every stage time-stamped automatically | `orderStages()` in `orders/helpers/order-stages.ts` (exposed as `OrderType.stages`), stage columns on `orders` (§13.1); `dashboard/orders/components/OrderStages.tsx` | 47, 53 |
+| Default preparation time per product, editable by the seller | `listing_preparation_times`, `preparation-times.service.ts`, `setProductPreparationTime`; Settings → Preparation times (`orders/components/WorkspaceSettingsPanels.tsx`); the Start Preparation dialog suggests the longest product time | 52 |
+| Total fulfilment time = preparation + assignment + handover + travel (no travel for pickup) | `order-timing.service.ts#estimate` (Mapbox Directions via `maps/route-estimator.service.ts`, labelled fallback estimate without a token); breakdown in `OrderStages.tsx` (`FulfilmentEstimateBlock`) | 47 |
+| DELAYED status | derived (`delayedCondition()`), queue + summary card, red badge | 45 |
+| Local timezone | stage times formatted in the workspace timezone (`OrderType.timezone`, `formatWhen` in `order-display.ts`) | 47 |
+
+### PDF — SERVICE lifecycles 1–7
+| Requirement | Where | Screens |
+|---|---|---|
+| 1 At your location · 2 At customer's location · 3 Dine-in · 4 Consulting — slot booking and instant / requested booking | `bookings/helpers/booking-flows.ts` (`SERVICE_STEPS`, transitions, + spec); `service-bookings.service.ts`; workspace cards in `dashboard/bookings/components/BookingCards.tsx` (Figma “Hair Cut & Colouring” request / upcoming / getting ready / in-progress / completed cards with the **Remaining Time** ring); customer booking in `myBookings/components/BookServiceSheet.tsx` | 48, 54 |
+| Propose a new date / time (slot change requests, customer reschedule) with Accept / Decline | `proposeBookingTime`, `proposeMyBookingTime`, `respondToCustomerProposal`, `respondToWorkspaceProposal` (proposal fields on `service_bookings`, `BOOKING_MAX_PROPOSALS`); “Req time change” on the cards, proposals on `myBookings/components/MyBookingsPage.tsx` | 48, 54 |
+| Slots | `createServiceSlots`, `closeServiceSlot`, atomic capacity; `dashboard/bookings/components/ServicesSetup.tsx` | 50 |
+| 5 Event · 6 Workshop · 7 Online — slot-based sessions, participant reminders, **meeting link mandatory 1 h before** | `service-sessions.service.ts` (`MEETING_LINK_REQUIRED`, alert job, automatic link + reminder sending), `bookings/jobs/booking-jobs.ts`; `dashboard/bookings/components/SessionsPanel.tsx` | 49 |
+
+### PDF — RENTAL seller workflow
+| Requirement | Where | Screens |
+|---|---|---|
+| Request → review → confirmed → handover (customer pickup or seller delivery) → active → extension / early closure → return → inspection → completed; **OVERDUE** | `rentals/services/rentals.service.ts`, `helpers/rental-pricing.ts` (+ spec), `helpers/rental-queues.ts` (OVERDUE derived), `jobs/rental-jobs.ts`; `dashboard/rentals/components/RentalsPage.tsx` | 51 |
+
+### Platform items
+| Item | Where |
+|---|---|
+| Firebase Cloud Storage instead of `LocalEncryptedFileStorage` | `delivery/services/files/delivery-file-storage.ts` (`FirebaseCloudStorage`), `core/utils/firebase-app.ts`; e2e tests run against the Firebase Storage emulator |
+| Driver GPS over WebSockets (Socket.IO) instead of 10 s polling | `realtime/` (gateway `/realtime`, token verifier, rooms, request-scoped event buffer), `delivery/gateways/tracking.gateway.ts` (`location:update`); web `dashboard/common/realtime/` (`useLiveLocations`, `useRealtimeInvalidate`; polling only as a fallback while disconnected) |
+| Mapbox for maps and routing | engine `maps/route-estimator.service.ts` (`MAPBOX_ACCESS_TOKEN`); web `components/ui/map-view.tsx` (Mapbox GL JS, `NEXT_PUBLIC_MAPBOX_TOKEN`; neutral grid fallback without a token) |
+| Workspace admins in `assertWorkspaceAccess` | `core/utils/workspace-access.ts` (owner or live `orqspace_admins` row); `workspace-admins.service.ts`; Settings → Workspace admins |
+| Remove the `[HOST SHIM]` files | removed in the last commit of the feature branch; the merge guide lists what your repos must provide instead |

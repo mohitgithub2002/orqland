@@ -2,7 +2,7 @@ import { UseGuards } from '@nestjs/common';
 import { Args, ID, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { CurrentUser, type AuthUser } from '@/core/decorators/current-user.decorator';
 import { GqlAuthGuard } from '@/core/guards/gql-auth.guard';
-import { OrderReasonInput } from '../dto/inputs/order-action.inputs';
+import { OrderActionInput, OrderReasonInput } from '../dto/inputs/order-action.inputs';
 import { MyOrdersFilterInput } from '../dto/inputs/orqspace-orders-filter.input';
 import { PlaceOrderInput } from '../dto/inputs/place-order.input';
 import { CheckoutAddressType, OrderPageType, OrderType, PlaceOrderResultType } from '../dto/types/order.type';
@@ -47,6 +47,12 @@ export class CustomerOrdersResolver {
   @Mutation(() => OrderType)
   cancelMyOrder(@CurrentUser() user: AuthUser, @Args('input') input: OrderReasonInput) {
     return this.actions.cancelByCustomer(user, input);
+  }
+
+  /** Pickup orders: "I'm at the shop" — tells the workspace the customer has arrived to collect. */
+  @Mutation(() => OrderType)
+  markArrivedForPickup(@CurrentUser() user: AuthUser, @Args('input') input: OrderActionInput) {
+    return this.actions.markCustomerArrived(user, input);
   }
 
   @Mutation(() => OrderType)

@@ -41,4 +41,13 @@ export class OrqspaceAccessService {
     if (this.isPlatformAdmin(user)) return { userId: user.id, role: 'PLATFORM_ADMIN', orqspace };
     throw new ForbiddenException('You do not manage this workspace');
   }
+
+  /** Owner-only operations (managing the workspace's administrators). Platform admins are allowed as an override. */
+  async assertOwner(user: AuthUser, orqspaceId: string, exec: DbExecutor = this.db): Promise<WorkspaceActor> {
+    const actor = await this.assertCanManage(user, orqspaceId, exec);
+    if (actor.orqspace.ownerId !== user.id && actor.role !== 'PLATFORM_ADMIN') {
+      throw new ForbiddenException('Only the workspace owner can change its administrators');
+    }
+    return actor;
+  }
 }

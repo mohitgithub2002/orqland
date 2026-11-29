@@ -201,13 +201,12 @@ export class CodService {
   /** Tells the workspace owner when the cash collected differs from the amount expected. */
   async notifyDiscrepancy(taskId: string) {
     const [record] = await this.db
-      .select({ status: deliveryCodRecords.status, reason: deliveryCodRecords.discrepancyReason, ownerId: orqspaces.ownerId })
+      .select({ status: deliveryCodRecords.status, reason: deliveryCodRecords.discrepancyReason, orqspaceId: orqspaces.id })
       .from(deliveryCodRecords)
       .innerJoin(orqspaces, eq(orqspaces.id, deliveryCodRecords.orqspaceId))
       .where(eq(deliveryCodRecords.taskId, taskId));
     if (record?.status !== 'DISCREPANCY') return;
-    await this.notifier.send({
-      userId: record.ownerId,
+    await this.notifier.sendToWorkspace(record.orqspaceId, {
       type: 'COD_DISCREPANCY',
       title: 'COD amount mismatch',
       body: record.reason ?? 'Review the COD record in Delivery Management.',

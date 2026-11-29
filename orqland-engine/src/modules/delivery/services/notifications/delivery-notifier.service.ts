@@ -1,7 +1,10 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '@/infrastructure/database/drizzle.module';
 import { deliveryNotificationPreferences, deliveryNotifications } from '@/infrastructure/database/schema';
+import { workspaceAdministratorIds } from '@/core/utils/workspace-access';
+import { RealtimeEventsService } from '@/modules/realtime/realtime-events.service';
+import { room } from '@/modules/realtime/realtime.types';
 
 export type DeliveryNotificationType =
   | 'KYC_APPROVED'
@@ -27,9 +30,20 @@ export type DeliveryNotificationType =
   | 'EARNING_APPROVED'
   | 'EARNING_PAID'
   | 'SUPPORT_TICKET_UPDATED'
-  | 'STATEMENT_READY';
+  | 'STATEMENT_READY'
+  | 'DELIVERY_RECALLED'
+  | 'AGENT_SET_OFFLINE'
+  | 'ORDER_SCHEDULE_DUE'
+  | 'ORDER_CUSTOMER_ARRIVED'
+  | 'ORDER_READY_FOR_COLLECTION'
+  | 'ORDER_CANCELLED'
+  | 'ORDER_DELIVERY_RECALLED'
+  | 'ORDER_RETURNED_TO_WORKSPACE'
+  | 'BOOKING_UPDATE'
+  | 'SESSION_UPDATE'
+  | 'RENTAL_UPDATE';
 
-export type NotificationGroup = 'OFFERS' | 'DELIVERY_UPDATES' | 'WORKSPACES' | 'EARNINGS_COD' | 'ACCOUNT_KYC' | 'SUPPORT';
+export type NotificationGroup = 'OFFERS' | 'DELIVERY_UPDATES' | 'WORKSPACES' | 'EARNINGS_COD' | 'ACCOUNT_KYC' | 'SUPPORT' | 'ORDERS_BOOKINGS';
 
 /**
  * Catalogue used by notification preferences. `locked` types are safety / account critical
@@ -60,6 +74,17 @@ export const NOTIFICATION_CATALOGUE: Record<DeliveryNotificationType, { group: N
   AGENT_SUSPENDED: { group: 'ACCOUNT_KYC', label: 'Account suspended', locked: true },
   AGENT_REINSTATED: { group: 'ACCOUNT_KYC', label: 'Account reinstated', locked: true },
   SUPPORT_TICKET_UPDATED: { group: 'SUPPORT', label: 'Support replies', locked: false },
+  DELIVERY_RECALLED: { group: 'DELIVERY_UPDATES', label: 'Delivery recalled — return the order', locked: true },
+  AGENT_SET_OFFLINE: { group: 'ACCOUNT_KYC', label: 'Set offline (location off)', locked: true },
+  ORDER_SCHEDULE_DUE: { group: 'ORDERS_BOOKINGS', label: 'Scheduled order due', locked: false },
+  ORDER_CUSTOMER_ARRIVED: { group: 'ORDERS_BOOKINGS', label: 'Customer arrived for pickup', locked: false },
+  ORDER_READY_FOR_COLLECTION: { group: 'ORDERS_BOOKINGS', label: 'Order ready for collection', locked: false },
+  ORDER_CANCELLED: { group: 'ORDERS_BOOKINGS', label: 'Order cancelled', locked: true },
+  ORDER_DELIVERY_RECALLED: { group: 'ORDERS_BOOKINGS', label: 'Delivery recalled', locked: false },
+  ORDER_RETURNED_TO_WORKSPACE: { group: 'ORDERS_BOOKINGS', label: 'Recalled order returned', locked: false },
+  BOOKING_UPDATE: { group: 'ORDERS_BOOKINGS', label: 'Service booking updates', locked: false },
+  SESSION_UPDATE: { group: 'ORDERS_BOOKINGS', label: 'Event, workshop and online session updates', locked: false },
+  RENTAL_UPDATE: { group: 'ORDERS_BOOKINGS', label: 'Rental updates', locked: false },
 };
 
 export const PUSH_CHANNEL = 'PUSH';
@@ -81,7 +106,10 @@ export interface DeliveryNotification {
 export class DeliveryNotifierService {
   private readonly logger = new Logger('DeliveryNotifier');
 
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    @Optional() private readonly realtime?: RealtimeEventsService,
+  ) {}
 
   async send(notification: DeliveryNotification): Promise<void> {
     try {
@@ -92,6 +120,7 @@ export class DeliveryNotifierService {
         body: notification.body,
         data: notification.data ?? null,
       });
+      this.realtime?.publish({ event: 'notification.created', rooms: [room('user', notification.userId)], payload: { type: notification.type, title: notification.title } });
       // In-app history is always kept; push respects the user's preference unless the type is locked.
       if (await this.pushEnabled(notification.userId, notification.type)) await this.deliver(notification);
     } catch (error) {
@@ -101,6 +130,16 @@ export class DeliveryNotifierService {
 
   sendMany(notifications: DeliveryNotification[]): Promise<void[]> {
     return Promise.all(notifications.map((n) => this.send(n)));
+  }
+
+  /** Notifies everyone who administers the workspace: the owner and its delegated admins (orqspace_admins). */
+  async sendToWorkspace(orqspaceId: string, notification: Omit<DeliveryNotification, 'userId'>): Promise<void> {
+    try {
+      const recipients = await workspaceAdministratorIds(orqspaceId, this.db);
+      await this.sendMany(recipients.map((userId) => ({ ...notification, userId })));
+    } catch (error) {
+      this.logger.warn(`Workspace notification failed: ${(error as Error).message}`);
+    }
   }
 
   private async pushEnabled(userId: string, type: DeliveryNotificationType): Promise<boolean> {

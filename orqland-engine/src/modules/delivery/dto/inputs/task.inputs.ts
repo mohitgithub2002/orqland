@@ -128,6 +128,20 @@ export class LocationPingInput {
   @Field() @IsDate() recordedAt: Date;
 }
 
+/**
+ * The device's current GPS fix sent with "Go online". Fields are optional only so an omitted argument reaches the
+ * service, which answers with a clear "turn on location" message instead of a validation error.
+ */
+@InputType()
+export class AvailabilityLocationInput {
+  @Field({ nullable: true }) @IsOptional() @IsLatitude() lat?: number;
+  @Field({ nullable: true }) @IsOptional() @IsLongitude() lng?: number;
+  @Field({ nullable: true }) @IsOptional() @IsNumber() @Min(0) accuracyM?: number;
+  @Field({ nullable: true }) @IsOptional() @IsNumber() @Min(0) speedMps?: number;
+  @Field({ nullable: true }) @IsOptional() @IsNumber() @Min(0) @Max(360) heading?: number;
+  @Field({ nullable: true }) @IsOptional() @IsDate() recordedAt?: Date;
+}
+
 @InputType()
 export class SelfDeliveryUpdateInput {
   @Field(() => ID) @IsUUID() taskId: string;

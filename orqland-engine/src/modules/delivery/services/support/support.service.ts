@@ -119,13 +119,12 @@ export class SupportService {
 
     if (input.relatedEarningId) {
       const [owner] = await this.db
-        .select({ ownerId: orqspaces.ownerId })
+        .select({ orqspaceId: orqspaces.id })
         .from(deliveryEarnings)
         .innerJoin(orqspaces, eq(orqspaces.id, deliveryEarnings.orqspaceId))
         .where(eq(deliveryEarnings.id, input.relatedEarningId));
       if (owner) {
-        await this.notifier.send({
-          userId: owner.ownerId,
+        await this.notifier.sendToWorkspace(owner.orqspaceId, {
           type: 'SUPPORT_TICKET_UPDATED',
           title: 'An agent disputed a delivery earning',
           body: `${ticket.ticketNumber}: ${input.subject}. The earning is under review in Delivery → Costs.`,

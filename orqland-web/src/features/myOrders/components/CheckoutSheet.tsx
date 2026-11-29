@@ -32,7 +32,11 @@ interface CheckoutSheetProps {
 export function CheckoutSheet({ open, onOpenChange, lines, onPlaced }: CheckoutSheetProps) {
   const addresses = useCheckoutAddresses(open);
   const place = useMyOrderAction('place');
-  const [fulfilment, setFulfilment] = useState<'DELIVERY' | 'PICKUP'>('DELIVERY');
+  // The four delivery types: standard delivery, scheduled delivery, pickup, scheduled pickup.
+  const [deliveryType, setDeliveryType] = useState<'STANDARD_DELIVERY' | 'SCHEDULED_DELIVERY' | 'PICKUP' | 'SCHEDULED_PICKUP'>('STANDARD_DELIVERY');
+  const fulfilment: 'DELIVERY' | 'PICKUP' = deliveryType.endsWith('PICKUP') ? 'PICKUP' : 'DELIVERY';
+  const scheduled = deliveryType.startsWith('SCHEDULED');
+  const [scheduledFor, setScheduledFor] = useState('');
   const [payment, setPayment] = useState<'COD' | 'ONLINE'>('COD');
   const [addressId, setAddressId] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -62,6 +66,7 @@ export function CheckoutSheet({ open, onOpenChange, lines, onPlaced }: CheckoutS
         paymentMethod: payment,
         requestedFulfilment: fulfilment,
         addressId: fulfilment === 'DELIVERY' ? addressId : undefined,
+        scheduledFor: scheduled && scheduledFor ? new Date(scheduledFor).toISOString() : undefined,
         customerNote: note.trim() || undefined,
       },
       { onSuccess: (r) => onPlaced?.(r.orders.map((o) => o.id)) },
@@ -112,22 +117,43 @@ export function CheckoutSheet({ open, onOpenChange, lines, onPlaced }: CheckoutS
               </Section>
 
               <Section title="How do you want it?">
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Delivery type">
                   {(
                     [
-                      { v: 'DELIVERY', label: 'Delivery', icon: Truck },
-                      { v: 'PICKUP', label: 'Pick up', icon: Store },
+                      { v: 'STANDARD_DELIVERY', label: 'Standard delivery', hint: 'As soon as it’s ready', icon: Truck },
+                      { v: 'SCHEDULED_DELIVERY', label: 'Scheduled delivery', hint: 'At a time you choose', icon: Truck },
+                      { v: 'PICKUP', label: 'Pickup', hint: 'Collect with a code', icon: Store },
+                      { v: 'SCHEDULED_PICKUP', label: 'Scheduled pickup', hint: 'Collect at a set time', icon: Store },
                     ] as const
                   ).map((o) => (
                     <button
                       key={o.v}
-                      onClick={() => setFulfilment(o.v)}
-                      className={cn('flex items-center gap-2 rounded-lg border px-3 py-3 text-sm', fulfilment === o.v ? 'border-foreground bg-muted' : 'border-border')}
+                      type="button"
+                      role="radio"
+                      aria-checked={deliveryType === o.v}
+                      onClick={() => setDeliveryType(o.v)}
+                      className={cn('flex items-start gap-2 rounded-lg border px-3 py-2.5 text-left text-sm', deliveryType === o.v ? 'border-foreground bg-muted' : 'border-border')}
                     >
-                      <o.icon className="size-4" /> {o.label}
+                      <o.icon className="mt-0.5 size-4 shrink-0" />
+                      <span>
+                        <span className="block font-medium">{o.label}</span>
+                        <span className="block text-xs text-muted-foreground">{o.hint}</span>
+                      </span>
                     </button>
                   ))}
                 </div>
+                {scheduled && (
+                  <label className="mt-3 grid gap-1 text-xs font-medium text-muted-foreground">
+                    {fulfilment === 'PICKUP' ? 'Pickup time' : 'Delivery time'}
+                    <input
+                      type="datetime-local"
+                      value={scheduledFor}
+                      min={new Date(Date.now() + 35 * 60_000 - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)}
+                      onChange={(e) => setScheduledFor(e.target.value)}
+                      className="h-10 rounded-lg border border-border bg-card px-3 text-sm text-foreground"
+                    />
+                  </label>
+                )}
               </Section>
 
               {fulfilment === 'DELIVERY' && (
@@ -176,7 +202,7 @@ export function CheckoutSheet({ open, onOpenChange, lines, onPlaced }: CheckoutS
             <div className="space-y-3 border-t border-border p-5">
               <KeyValue label="Estimated total (incl. GST)" value={<span className="text-base">{formatMoney(total)}</span>} />
               {place.error && <ErrorNote message={gqlErrorMessage(place.error)} />}
-              <Button size="lg" className="w-full" disabled={place.isPending || (fulfilment === 'DELIVERY' && !addressId) || !lines.length} onClick={submit}>
+              <Button size="lg" className="w-full" disabled={place.isPending || (fulfilment === 'DELIVERY' && !addressId) || (scheduled && !scheduledFor) || !lines.length} onClick={submit}>
                 {place.isPending ? 'Placing order…' : 'Place order'}
               </Button>
             </div>

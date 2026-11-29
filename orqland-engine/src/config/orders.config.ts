@@ -23,6 +23,17 @@ export const ordersConfig = {
   returnWindowHours: num('ORDER_RETURN_WINDOW_HOURS', 48),
   /** How far ahead a customer can schedule a delivery or pickup. */
   maxScheduleDays: num('ORDER_MAX_SCHEDULE_DAYS', 14),
+  /** Scheduled orders stay in Upcoming until this many minutes before the scheduled time, then move to New / Processing. */
+  scheduleLeadMinutes: num('ORDER_SCHEDULE_LEAD_MINUTES', 60),
+  /** Defaults for the total fulfilment time when the workspace has not set its own buffers (minutes). */
+  assignmentBufferMinutes: num('ORDER_ASSIGNMENT_BUFFER_MINUTES', 5),
+  handoverBufferMinutes: num('ORDER_HANDOVER_BUFFER_MINUTES', 5),
+  /** Travel time assumed when the pickup point or the customer's address has no coordinates. */
+  defaultTravelMinutes: num('ORDER_DEFAULT_TRAVEL_MINUTES', 20),
+  /** Timezone used when the workspace has no delivery settings yet (scheduling, delay and month boundaries). */
+  defaultTimezone: process.env.ORDER_DEFAULT_TIMEZONE || 'Asia/Kolkata',
+  /** Secret for the 4-digit customer pickup code (defaults to the delivery OTP / fingerprint secret). */
+  pickupCodeSecret: () => process.env.ORDER_PICKUP_CODE_SECRET || process.env.DELIVERY_OTP_SECRET || process.env.DA_FINGERPRINT_SECRET || '',
 };
 
 export type OrdersConfig = typeof ordersConfig;

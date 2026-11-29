@@ -19,6 +19,8 @@ import {
   Receipt,
   ShoppingBag,
   UserRound,
+  CalendarCheck2,
+  KeyRound,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -26,7 +28,9 @@ import { cn } from '@/lib/utils';
 import { DevSwitcher } from '@/layouts/DevSwitcher';
 
 const NAV = [
-  { label: 'My Orders / Bookings', icon: ShoppingBag, href: '/orders' },
+  { label: 'My Orders', icon: ShoppingBag, href: '/orders' },
+  { label: 'Bookings', icon: CalendarCheck2, href: '/bookings' },
+  { label: 'Rentals', icon: KeyRound, href: '/rentals' },
   { label: 'My Listing', icon: FileText, href: '#' },
   { label: 'Inventory Management', icon: Boxes, href: '#' },
   { label: 'Delivery', icon: Bike, href: '/delivery' },

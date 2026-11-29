@@ -8,6 +8,9 @@ export interface MyOrderListItem extends Omit<OrderListItem, 'delivery'> {
 export interface MyOrderDetail extends Omit<OrderDetail, 'delivery'> {
   orqspaceName: string;
   deliveryOtp: string | null;
+  /** 4-digit code to show when collecting a pickup order. */
+  pickupCode: string | null;
+  cancelledByRole: string | null;
   delivery: { id: string; status: string; mode: 'SELF' | 'AGENT'; taskNumber: string } | null;
 }
 

@@ -42,6 +42,8 @@ export class AgentDirectoryService {
         vehicleNumberMasked: profile.vehicleNumberMasked,
         kycValid: assessAgentKyc(profile).valid,
         activeTaskCount: loads.get(profile.userId) ?? 0,
+        maxConcurrentTasks: profile.maxConcurrentTasks,
+        atCapacity: (loads.get(profile.userId) ?? 0) >= profile.maxConcurrentTasks,
         lastLat: connected && profile.lastLat !== null ? Number(profile.lastLat) : null,
         lastLng: connected && profile.lastLng !== null ? Number(profile.lastLng) : null,
         lastLocationAt: connected ? profile.lastLocationAt : null,

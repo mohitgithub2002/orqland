@@ -26,9 +26,12 @@ import type {
 } from '../dto/types/order.type';
 import { fromPaise, toPaise } from '@/core/utils/money';
 import { ordersConfig } from '@/config/orders.config';
-import { ORDER_QUEUES, queueCondition, type OrderQueue } from '../helpers/order-queues';
+import { delayedCondition, ORDER_QUEUES, queueCondition, type OrderQueue } from '../helpers/order-queues';
+import { deliveryTypeOf } from '../helpers/order-stages';
 import { allowedNextStatuses } from '../helpers/order-state-machine';
+import { orderTiming } from '../helpers/order-timing';
 import type { OrderRow } from './lifecycle/order-lifecycle.service';
+import { OrderTimingService } from './lifecycle/order-timing.service';
 import { OrqspaceAccessService } from './shared/orqspace-access.service';
 
 @Injectable()
@@ -36,6 +39,7 @@ export class OrdersQueryService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly access: OrqspaceAccessService,
+    private readonly timing: OrderTimingService,
   ) {}
 
   async listForOrqspace(user: AuthUser, filter: OrqspaceOrdersFilterInput): Promise<OrderPageType> {
@@ -74,10 +78,10 @@ export class OrdersQueryService {
     };
   }
 
-  /** Top-of-page cards (this month vs last month) and the count on every tab. */
+  /** Top-of-page cards (this month vs last month, in the workspace's timezone) and the count on every tab. */
   async summary(user: AuthUser, orqspaceId: string): Promise<OrderSummaryType> {
     await this.access.assertCanManage(user, orqspaceId);
-    const tz = 'Asia/Kolkata';
+    const tz = (await this.timing.settings(orqspaceId)).timezone;
     const monthStart = sql`(date_trunc('month', now() AT TIME ZONE ${tz}) AT TIME ZONE ${tz})`;
     const prevStart = sql`(date_trunc('month', (now() AT TIME ZONE ${tz}) - interval '1 month') AT TIME ZONE ${tz})`;
     const todayStart = sql`(date_trunc('day', now() AT TIME ZONE ${tz}) AT TIME ZONE ${tz})`;
@@ -89,7 +93,8 @@ export class OrdersQueryService {
         salesLastMonth: sql<string>`coalesce(sum(${orders.totalAmount}) FILTER (WHERE ${live} AND ${orders.createdAt} >= ${prevStart} AND ${orders.createdAt} < ${monthStart}), 0)`,
         completedThisMonth: sql<number>`count(*) FILTER (WHERE ${done} AND ${orders.completedAt} >= ${monthStart})::int`,
         completedLastMonth: sql<number>`count(*) FILTER (WHERE ${done} AND ${orders.completedAt} >= ${prevStart} AND ${orders.completedAt} < ${monthStart})::int`,
-        ongoing: sql<number>`count(*) FILTER (WHERE ${orders.orderStatus} IN ('PLACED', 'ACCEPTED', 'PREPARING', 'READY_FOR_FULFILMENT', 'AWAITING_CUSTOMER_PICKUP', 'OUT_FOR_DELIVERY'))::int`,
+        ongoing: sql<number>`count(*) FILTER (WHERE ${orders.orderStatus} IN ('PLACED', 'ACCEPTED', 'PREPARING', 'READY_FOR_FULFILMENT', 'AWAITING_CUSTOMER_PICKUP', 'OUT_FOR_DELIVERY', 'DELIVERY_RECALLED'))::int`,
+        delayed: sql<number>`count(*) FILTER (WHERE ${delayedCondition()})::int`,
         newToday: sql<number>`count(*) FILTER (WHERE ${orders.createdAt} >= ${todayStart})::int`,
       })
       .from(orders)
@@ -108,6 +113,8 @@ export class OrdersQueryService {
       totalSalesChangePercent: change(Number(row.salesThisMonth), Number(row.salesLastMonth)),
       ongoingOrders: row.ongoing,
       newOrdersToday: row.newToday,
+      delayedOrders: row.delayed,
+      timezone: tz,
       completedOrders: row.completedThisMonth,
       completedChangePercent: change(row.completedThisMonth, row.completedLastMonth),
       tabs,
@@ -244,6 +251,9 @@ export class OrdersQueryService {
       )
       .groupBy(orderPayments.orderId);
     const paid = new Map(paidRows.map((p) => [p.orderId, fromPaise(Math.max(0, toPaise(p.net)))]));
+    const settings = await this.timing.settingsFor(rows.map((r) => r.orqspaceId));
+    const suggested = await this.timing.suggestedPreparationMinutes(rows);
+    const now = new Date();
     const byOrder = new Map<string, OrderItemType[]>();
     for (const item of items) {
       const withStock = { ...item, stockRemaining: item.variantId ? (remaining.get(item.variantId) ?? null) : null };
@@ -253,8 +263,16 @@ export class OrdersQueryService {
     return rows.map((row) => {
       const orderItemsForRow = byOrder.get(row.id) ?? [];
       const completedAt = row.completedAt ?? row.deliveredAt;
+      const timing = orderTiming(row, now);
       return {
         ...row,
+        deliveryType: deliveryTypeOf(row),
+        timezone: settings.get(row.orqspaceId)?.timezone ?? ordersConfig.defaultTimezone,
+        scheduleWindowOpensAt: row.scheduledFor ? new Date(row.scheduledFor.getTime() - ordersConfig.scheduleLeadMinutes * 60_000) : null,
+        remainingMinutes: timing.remainingMinutes,
+        delayMinutes: timing.delayMinutes,
+        isDelayed: timing.isDelayed,
+        suggestedPreparationMinutes: suggested.get(row.id) ?? ordersConfig.defaultPreparationMinutes,
         items: orderItemsForRow,
         itemCount: orderItemsForRow.reduce((sum, i) => sum + i.quantity, 0),
         allowedNextStatuses: allowedNextStatuses(row.orderStatus, viewerRole),
