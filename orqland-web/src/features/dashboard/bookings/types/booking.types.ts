@@ -29,6 +29,12 @@ export interface Booking {
   serviceAddress: AddressSnapshot | null;
   distanceKm: string | null;
   travelMinutes: number | null;
+  /** At the customer's location: the person sent to the customer (name and phone only, no GPS tracking). */
+  assignedStaffName: string | null;
+  assignedStaffPhone: string | null;
+  staffAssignedAt: string | null;
+  /** Directions to the customer's address, to copy / share with the assigned person. */
+  navigationUrl: string | null;
   customerNote: string | null;
   requestedStart: string;
   requestedEnd: string;
@@ -54,6 +60,8 @@ export interface Booking {
   supportWindowEndsAt: string | null;
   nextStep: BookingStatus | null;
   nextStepLabel: string | null;
+  /** The next step cannot be taken before this time ("Start preparation" opens one hour before). */
+  nextStepOpensAt: string | null;
   actions: string[];
   meetingLink: string | null;
   createdAt: string;
@@ -121,6 +129,9 @@ export interface ServiceSession {
   venue: AddressSnapshot | null;
 }
 
+/** Dine-in is booked by seats; everything else by people. */
+export const partyLabel = (type: ServiceType, n: number) => (type === 'DINE_IN' ? `${n} seat${n === 1 ? '' : 's'}` : `${n} ${n === 1 ? 'person' : 'people'}`);
+
 export const SERVICE_TYPE_LABEL: Record<ServiceType, string> = {
   AT_PROVIDER_LOCATION: 'At provider’s location',
   AT_CUSTOMER_LOCATION: 'At customer’s location',
@@ -133,8 +144,8 @@ export const SERVICE_TYPE_LABEL: Record<ServiceType, string> = {
 
 export const BOOKING_TABS: { key: BookingQueue; label: string }[] = [
   { key: 'ALL', label: 'All' },
-  { key: 'REQUESTS', label: 'Requests' },
-  { key: 'TODAY', label: 'Today' },
+  { key: 'REQUESTS', label: 'New' },
+  { key: 'TODAY', label: 'Processing' },
   { key: 'ONGOING', label: 'Ongoing' },
   { key: 'UPCOMING', label: 'Upcoming' },
   { key: 'COMPLETED', label: 'Completed' },

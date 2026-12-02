@@ -39,6 +39,8 @@ export interface AgentSummary {
   activeTaskCount: number;
   /** On as many active deliveries as they can take — cannot be selected. */
   atCapacity: boolean;
+  /** Driving a delivery right now (any workspace). */
+  onDelivery: boolean;
   maxConcurrentTasks: number;
   lastLat: number | null;
   lastLng: number | null;
@@ -143,6 +145,9 @@ export interface DeliveryTask {
   recalledAt: string | null;
   recallReason: string | null;
   returnedAt: string | null;
+  /** Accepted while the agent was on another delivery with a different route; starts when that one ends. */
+  standby: boolean;
+  standbySince: string | null;
   attemptNo: number;
   currentOffer: DeliveryOffer | null;
   createdAt: string;

@@ -12,6 +12,7 @@ import { RouteEstimatorService } from '@/modules/maps/route-estimator.service';
 import { ORDERABLE_LISTING_STATUSES } from '@/modules/orders/helpers/orderable';
 import { OrqspaceAccessService } from '@/modules/orders/services/shared/orqspace-access.service';
 import type {
+  AssignBookingStaffInput,
   BookingActionInput,
   BookingReasonInput,
   BookServiceInput,
@@ -21,6 +22,7 @@ import type {
   StartBookingPreparationInput,
 } from '../dto/inputs/booking.inputs';
 import type { ServiceBookingType } from '../dto/types/booking.type';
+import { preparationOpensAt } from '../helpers/booking-availability';
 import { APPOINTMENT_TYPES, nextServiceStep, SESSION_TYPES } from '../helpers/booking-flows';
 import { BookingLifecycleService, type BookingRow } from './booking-lifecycle.service';
 import { BookingQueryService } from './booking-query.service';
@@ -56,7 +58,11 @@ export class ServiceBookingsService {
     const offering = await this.offerings.offering(listing.id);
     if (!offering?.isActive) throw new BadRequestException('This service is not taking bookings');
     if (!APPOINTMENT_TYPES.includes(offering.serviceType)) throw new BadRequestException('Events, workshops and online sessions are booked by session');
-    if (input.guests > offering.maxGuests) throw new BadRequestException(`Up to ${offering.maxGuests} ${offering.maxGuests === 1 ? 'person' : 'people'} per booking`);
+    const dineIn = offering.serviceType === 'DINE_IN';
+    if (input.guests > offering.maxGuests) {
+      throw new BadRequestException(dineIn ? `Up to ${offering.maxGuests} seat${offering.maxGuests === 1 ? '' : 's'} per booking` : `Up to ${offering.maxGuests} ${offering.maxGuests === 1 ? 'person' : 'people'} per booking`);
+    }
+    if (dineIn && !input.slotId) throw new BadRequestException('Choose a time slot and the number of seats');
 
     let start: Date;
     let end: Date;
@@ -76,6 +82,7 @@ export class ServiceBookingsService {
       if (end.getTime() - start.getTime() > 24 * 3_600_000) throw new BadRequestException('A requested time window can be at most 24 hours');
     }
     this.assertBookableTime(start);
+    if (!slot) await this.offerings.assertTimeFree(listing.id, offering.serviceType, { start, end });
 
     const customer = await this.customerSnapshot(user.id);
     const place = await this.serviceAddress(user.id, listing.orqspaceId, offering.serviceType, input.addressId);
@@ -84,10 +91,16 @@ export class ServiceBookingsService {
     }
     const unit = toPaise(await this.offerings.unitPrice(listing));
     const total = offering.priceUnit === 'PER_PERSON' ? unit * input.guests : unit;
+    // Dine-in works like seat booking: seats in a published slot are confirmed straight away (no workspace approval).
+    const instant = dineIn && !!slot;
+    const status: ServiceBookingStatus = instant ? 'CONFIRMED' : 'PENDING';
+    const confirmed = instant ? { scheduledStart: start, scheduledEnd: end, acceptedAt: new Date(), confirmedAt: new Date() } : {};
 
     try {
       const created = await this.db.transaction(async (tx) => {
-        if (slot && !(await this.lifecycle.reserveSlot(tx, slot.id, input.guests))) throw new ConflictException({ code: 'SLOT_FULL', message: 'That slot has just been taken — choose another one' });
+        if (slot && !(await this.lifecycle.reserveSlot(tx, slot.id, input.guests))) {
+          throw new ConflictException({ code: 'SLOT_FULL', message: dineIn ? 'Not enough seats left in that slot — choose fewer seats or another time' : 'That slot has just been taken — choose another one' });
+        }
         const [row] = await tx
           .insert(serviceBookings)
           .values({
@@ -98,7 +111,7 @@ export class ServiceBookingsService {
             slotId: slot?.id ?? null,
             serviceType: offering.serviceType,
             mode: slot ? 'SLOT' : 'REQUEST',
-            status: 'PENDING',
+            status,
             title: listing.title,
             imageUrl: listing.images?.[0] ?? null,
             durationMinutes: offering.durationMinutes,
@@ -115,17 +128,19 @@ export class ServiceBookingsService {
             requestedStart: start,
             requestedEnd: end,
             idempotencyKey: input.idempotencyKey,
+            ...confirmed,
           })
           .returning();
-        await tx.insert(serviceBookingEvents).values({ bookingId: row.id, fromStatus: null, toStatus: 'PENDING', actorUserId: user.id, actorRole: 'CUSTOMER', metadata: { mode: row.mode } });
+        await tx.insert(serviceBookingEvents).values({ bookingId: row.id, fromStatus: null, toStatus: status, actorUserId: user.id, actorRole: 'CUSTOMER', metadata: { mode: row.mode } });
         return row;
       });
       this.lifecycle.publish(created);
       await this.lifecycle.notifyWorkspace(
         created,
         created.mode === 'SLOT' ? `New booking ${created.bookingNumber}` : `${customer.name} requested ${created.title}`,
-        `${created.title} · ${fmt(start)} · ${input.guests} ${input.guests === 1 ? 'person' : 'people'}`,
+        `${created.title} · ${fmt(start)} · ${input.guests} ${dineIn ? (input.guests === 1 ? 'seat' : 'seats') : input.guests === 1 ? 'person' : 'people'}`,
       );
+      if (instant) await this.lifecycle.notifyCustomer(created, `${created.title} confirmed`, `${input.guests} seat${input.guests === 1 ? '' : 's'} booked for ${fmt(start)}`);
       return this.query.getForCustomer(user, created.id);
     } catch (error) {
       if (isUniqueViolation(error, 'service_bookings_customer_idempotency_uq')) {
@@ -177,6 +192,7 @@ export class ServiceBookingsService {
     end ??= new Date(start.getTime() + b.durationMinutes * 60_000);
     if (end <= start) throw new BadRequestException('The end must be after the start');
     this.assertBookableTime(start);
+    await this.offerings.assertTimeFree(b.listingId, b.serviceType, { start, end }, b.id);
 
     const updated = await this.lifecycle.transition({
       bookingId: b.id,
@@ -267,6 +283,7 @@ export class ServiceBookingsService {
     const b = await this.workspaceBooking(user, input.bookingId);
     const actor = await this.access.assertCanManage(user, b.orqspaceId);
     const end = b.mode === 'SLOT' ? b.requestedEnd : new Date(b.requestedStart.getTime() + b.durationMinutes * 60_000);
+    await this.offerings.assertTimeFree(b.listingId, b.serviceType, { start: b.requestedStart, end }, b.id);
     const updated = await this.lifecycle.transition({
       bookingId: b.id,
       to: 'CONFIRMED',
@@ -292,6 +309,39 @@ export class ServiceBookingsService {
     const actor = await this.access.assertCanManage(user, b.orqspaceId);
     const updated = await this.lifecycle.transition({ bookingId: b.id, to: 'CANCELLED', actor: { userId: actor.userId, role: actor.role }, reason: input.reason, patch: refundPatch(b) });
     await this.lifecycle.notifyCustomer(updated, `${b.title} was cancelled`, input.reason);
+    return this.query.getForWorkspace(user, b.id);
+  }
+
+  /**
+   * At the customer's location: the workspace names the person who goes to the customer (name and phone only — no GPS
+   * tracking of that person). The customer is told who is coming.
+   */
+  async assignStaff(user: AuthUser, input: AssignBookingStaffInput) {
+    const b = await this.workspaceBooking(user, input.bookingId);
+    const actor = await this.access.assertCanManage(user, b.orqspaceId);
+    if (b.serviceType !== 'AT_CUSTOMER_LOCATION') throw new BadRequestException('Only services at the customer’s location have a person assigned');
+    if (!['PENDING', 'TIME_PROPOSED', 'CONFIRMED', 'PREPARING', 'TRAVELLING', 'ARRIVED'].includes(b.status)) throw new BadRequestException('This booking can no longer be changed');
+    const name = input.name.trim();
+    const phone = input.phone.trim();
+    const changed = b.assignedStaffName !== null;
+    const [updated] = await this.db
+      .update(serviceBookings)
+      .set({ assignedStaffName: name, assignedStaffPhone: phone, staffAssignedAt: new Date(), version: b.version + 1 })
+      .where(eq(serviceBookings.id, b.id))
+      .returning();
+    await this.db.insert(serviceBookingEvents).values({
+      bookingId: b.id,
+      fromStatus: b.status,
+      toStatus: b.status,
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      reason: `${changed ? 'Changed' : 'Assigned'} ${name}`,
+      metadata: { staffAssigned: true },
+    });
+    this.lifecycle.publish(updated);
+    if (['CONFIRMED', 'PREPARING', 'TRAVELLING', 'ARRIVED'].includes(b.status)) {
+      await this.lifecycle.notifyCustomer(updated, `${name} will come for ${b.title}`, `From ${actor.orqspace.name} · ${phone}`);
+    }
     return this.query.getForWorkspace(user, b.id);
   }
 
@@ -355,11 +405,19 @@ export class ServiceBookingsService {
     if (nextServiceStep(b.serviceType, b.status) !== to) {
       throw new BadRequestException({ code: 'INVALID_BOOKING_STEP', message: `A ${b.serviceType.toLowerCase().replace(/_/g, ' ')} booking that is ${b.status.toLowerCase().replace(/_/g, ' ')} cannot move to ${to.toLowerCase().replace(/_/g, ' ')}` });
     }
+    if (to === 'PREPARING') {
+      const opens = preparationOpensAt(b.scheduledStart ?? b.requestedStart, bookingsConfig.leadMinutes);
+      if (Date.now() < opens.getTime()) {
+        throw new BadRequestException({ code: 'PREPARATION_NOT_OPEN', message: `Preparation can start from ${bookingsConfig.leadMinutes} minutes before the booking`, opensAt: opens.toISOString() });
+      }
+    }
+    if (to === 'TRAVELLING' && !b.assignedStaffName) throw new BadRequestException('Assign the person who will go to the customer first');
     const updated = await this.lifecycle.transition({ bookingId: b.id, to, actor: { userId: actor.userId, role: actor.role }, reason: note ?? null, patch });
+    const staff = b.assignedStaffName ? `${b.assignedStaffName}${b.assignedStaffPhone ? ` (${b.assignedStaffPhone})` : ''}` : actor.orqspace.name;
     const message: Partial<Record<ServiceBookingStatus, [string, string]>> = {
       READY: [`${b.title} is ready for you`, `${actor.orqspace.name} is ready — head over when you can`],
-      TRAVELLING: [`${actor.orqspace.name} is on the way`, `${b.title}${b.travelMinutes ? ` · about ${b.travelMinutes} min` : ''}`],
-      ARRIVED: [`${actor.orqspace.name} has arrived`, b.title],
+      TRAVELLING: [`${staff} is on the way`, `${b.title}${b.travelMinutes ? ` · about ${b.travelMinutes} min` : ''}`],
+      ARRIVED: [`${b.assignedStaffName ?? actor.orqspace.name} has arrived`, b.title],
       IN_PROGRESS: [`${b.title} has started`, `About ${b.durationMinutes} min`],
       COMPLETED: [`${b.title} completed`, 'Thank you! Raise an issue from your booking if anything was not right.'],
     };

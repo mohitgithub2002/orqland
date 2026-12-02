@@ -1,9 +1,11 @@
 'use client';
 
+import { CalendarClock } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useNow } from '@/features/dashboard/common/hooks/useNow';
 import { formatMoney } from '@/features/dashboard/common/utils/format';
 import type { Order } from '../../types/order.types';
-import { addressLine1, addressLine2, deliveryTypeLabel, paymentLabel } from '../../utils/order-display';
+import { addressLine1, addressLine2, deliveryTypeLabel, formatDuration, isPickupOrder, paymentLabel } from '../../utils/order-display';
 import { TimingBadge } from './TimingBadge';
 
 /** Two-column order card from the design: status & product on the left, customer & actions on the right. */
@@ -51,6 +53,7 @@ export function OrderCardFrame({
         <>
           {heading}
           <TimingBadge order={order} className="-mt-2 self-start" />
+          <OrderWhen order={order} />
           <ProductBlock order={order} />
           <Facts>
             <Fact label="Quantity">{order.items.reduce((n, i) => n + i.quantity, 0)}</Fact>
@@ -76,6 +79,81 @@ export function OrderCardFrame({
       }
     />
   );
+}
+
+const dayKey = (ms: number, timeZone?: string) => new Date(ms).toLocaleDateString('en-CA', { timeZone });
+
+/** "Today" / "Tomorrow" / "Wed, 3 Dec" (with the year only when it is not this year). */
+export function dayLabel(value: string | number, timeZone?: string, now = Date.now()): string {
+  const ms = new Date(value).getTime();
+  if (dayKey(ms, timeZone) === dayKey(now, timeZone)) return 'Today';
+  if (dayKey(ms, timeZone) === dayKey(now + 86_400_000, timeZone)) return 'Tomorrow';
+  if (dayKey(ms, timeZone) === dayKey(now - 86_400_000, timeZone)) return 'Yesterday';
+  const sameYear = new Date(ms).toLocaleDateString('en-IN', { year: 'numeric', timeZone }) === new Date(now).toLocaleDateString('en-IN', { year: 'numeric', timeZone });
+  return new Date(ms).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: sameYear ? undefined : 'numeric', timeZone });
+}
+
+const clockIn = (value: string, timeZone?: string) => new Date(value).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone });
+
+const WHEN_TONE = {
+  sky: 'border-sky-200 bg-sky-50 [--when-accent:var(--color-sky-700)]',
+  amber: 'border-amber-200 bg-amber-50 [--when-accent:var(--color-amber-700)]',
+  gray: 'border-gray-200 bg-gray-50 [--when-accent:var(--color-gray-600)]',
+} as const;
+
+/**
+ * The booking / order date and time as a highlighted block (not small print): "DELIVERY TIME · Tomorrow · 3:00 pm",
+ * with a countdown while it is still ahead.
+ */
+export function WhenBlock({
+  label,
+  start,
+  end,
+  timeZone,
+  note,
+  tone = 'sky',
+  countdown = true,
+  className,
+}: {
+  label: string;
+  start: string;
+  end?: string | null;
+  timeZone?: string;
+  note?: string;
+  tone?: keyof typeof WHEN_TONE;
+  countdown?: boolean;
+  className?: string;
+}) {
+  const now = useNow(30_000);
+  const ahead = Math.round((new Date(start).getTime() - now) / 60_000);
+  const sameDayEnd = end && dayKey(new Date(end).getTime(), timeZone) === dayKey(new Date(start).getTime(), timeZone);
+  const time = end ? (sameDayEnd ? `${clockIn(start, timeZone)} – ${clockIn(end, timeZone)}` : `${clockIn(start, timeZone)} – ${dayLabel(end, timeZone, now)} ${clockIn(end, timeZone)}`) : clockIn(start, timeZone);
+  return (
+    <div className={cn('flex items-center gap-3 rounded-xl border px-3 py-2.5', WHEN_TONE[tone], className)}>
+      <CalendarClock aria-hidden className="size-6 shrink-0 text-(--when-accent)" />
+      <div className="min-w-0">
+        <p className="text-[10.5px] font-semibold uppercase tracking-wide text-(--when-accent)">{label}</p>
+        <p className="text-[18px] font-extrabold leading-tight text-gray-950">
+          <time dateTime={start}>
+            {dayLabel(start, timeZone, now)} · {time}
+          </time>
+        </p>
+        {(note || (countdown && ahead > 0)) && (
+          <p className="text-[12px] font-semibold text-(--when-accent)">{[countdown && ahead > 0 ? `in ${formatDuration(ahead)}` : null, note].filter(Boolean).join(' · ')}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const CLOSED_ORDER = ['DELIVERED', 'PICKED_UP', 'CANCELLED', 'REJECTED', 'RETURNED'];
+
+/** Scheduled time (or when it was ordered, for "as soon as possible") on every open order card. */
+export function OrderWhen({ order }: { order: Order }) {
+  if (CLOSED_ORDER.includes(order.orderStatus)) return null;
+  const pickup = isPickupOrder(order);
+  if (order.scheduledFor) return <WhenBlock label={pickup ? 'Pickup time' : 'Delivery time'} start={order.scheduledFor} timeZone={order.timezone} />;
+  return <WhenBlock label="Ordered" start={order.createdAt} timeZone={order.timezone} note="As soon as possible" tone="gray" countdown={false} />;
 }
 
 export type ChipTone = 'green' | 'red' | 'blue' | 'amber' | 'gray';

@@ -11,9 +11,11 @@ export const HOLDING_STATUSES: ServiceBookingStatus[] = ['PENDING', 'TIME_PROPOS
 
 /**
  * The service steps after confirmation, per service type (Order lifecycle PDF "SERVICE" 1–7):
- * 1 At your location:  Start preparation → Mark ready for customer → (Waiting for customer · Customer arrived) → Start service → Complete
- * 2 At customer's:     Start preparation → Start travel → Arrived at customer location → Start service → Complete
- * 3 Dine-in:           (Customer arrived) → Start service → Complete
+ * 1 At your location:  Accepted → Upcoming → (1 hour before) Start preparation → Waiting for customer →
+ *                      (Customer arrived — a notification, not a button) → Start service → Service completed
+ * 2 At customer's:     Assign a person (name + phone) → Start preparation → Start travel → Arrived at customer location
+ *                      (no GPS check — the assigned person is not tracked) → Start service → Complete
+ * 3 Dine-in:           seat booking per slot → (Customer arrived) → Start service → Complete
  * 4 Consulting:        (Customer arrived) → Start consultation → Complete consultation
  * 5–7 Sessions:        driven by the session (start / complete); each booking is a participant.
  */
@@ -84,7 +86,7 @@ export const BOOKING_STATUS_TITLE: Record<ServiceBookingStatus, string> = {
 /** Label for the workspace's next step button. */
 export const STEP_ACTION_LABEL: Partial<Record<ServiceBookingStatus, string>> = {
   PREPARING: 'Start preparation',
-  READY: 'Mark ready for customer',
+  READY: 'Ready · wait for customer',
   TRAVELLING: 'Start travel',
   ARRIVED: 'Arrived at customer location',
   IN_PROGRESS: 'Start service',

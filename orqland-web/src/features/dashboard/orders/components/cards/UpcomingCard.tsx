@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { ReasonDialog } from '@/features/dashboard/common/components/ReasonDialog';
 import { timeAgo } from '@/features/dashboard/common/utils/format';
-import { DEFAULT_PREP_MINUTES, deliveryTypeLabel, formatClock, formatWhen, isPickupOrder, PREP_OPTIONS, SCHEDULE_LEAD_MINUTES, travelMinutes } from '../../utils/order-display';
+import { DEFAULT_PREP_MINUTES, deliveryTypeLabel, formatClock, isPickupOrder, PREP_OPTIONS, SCHEDULE_LEAD_MINUTES, travelMinutes } from '../../utils/order-display';
 import { ActionButton, CustomerNote, Fact, Facts, InlineError, OrderCardFrame, StatusHeading } from './parts';
 import type { OrderCardProps } from './types';
 import { useCardAction } from './useCardAction';
@@ -30,9 +30,7 @@ export function UpcomingCard({ order, onOpen }: OrderCardProps) {
           tone="amber"
           title={order.scheduledFor && !dueNow ? (pickup ? 'Pickup scheduled' : 'Delivery scheduled') : 'Start preparation'}
           sub={
-            order.scheduledFor
-              ? `${pickup ? 'Pickup' : 'Delivery'} ${formatWhen(order.scheduledFor, order.timezone)} · schedule confirmed`
-              : `Accepted ${timeAgo(order.acceptedAt)} · as soon as possible`
+            order.scheduledFor ? 'Schedule confirmed' : `Accepted ${timeAgo(order.acceptedAt)} · as soon as possible`
           }
         />
       }

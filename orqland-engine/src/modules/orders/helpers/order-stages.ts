@@ -64,7 +64,7 @@ export function orderStages(o: StagesInput, firstAt: HistoryLookup): OrderStage[
   defs.push(['PREPARATION_COMPLETED', 'Preparation completed', 'Ready for dispatch', o.readyAt]);
   if (pickup) {
     const readyForCollection = firstAt('AWAITING_CUSTOMER_PICKUP');
-    defs.push(['READY_FOR_COLLECTION', 'Ready for collection', 'Customer is notified that the order is ready', readyForCollection]);
+    defs.push(['READY_FOR_COLLECTION', 'Waiting for customer', 'Customer is notified that the order is ready to collect', readyForCollection]);
     defs.push(['CUSTOMER_ARRIVED', 'Customer arrival / pickup initiated', null, o.customerArrivedAt ?? (o.pickupVerifiedAt ? o.pickupVerifiedAt : null)]);
     defs.push(['PICKUP_VERIFIED', 'Pickup verification', 'Verified with the pickup code or order reference', o.pickupVerifiedAt ?? (o.orderStatus === 'PICKED_UP' ? o.completedAt : null)]);
     defs.push(['PICKUP_CONFIRMED', 'Pickup confirmed', null, o.orderStatus === 'PICKED_UP' || o.completedAt ? o.completedAt : null]);

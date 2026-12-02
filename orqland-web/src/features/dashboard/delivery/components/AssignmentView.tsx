@@ -13,7 +13,7 @@ import { AVAILABILITY, metaOf, TASK_STATUS } from '@/features/dashboard/common/u
 import { useOrqspaceOrders } from '@/features/dashboard/orders/hooks/useOrders';
 import { useDeliveryAction, useDeliveryAgents, useDeliverySettings, useLiveDeliveries } from '../hooks/useDelivery';
 import type { DeliveryTask } from '../types/delivery.types';
-import { agentBlocker, distanceFromPickup, DispatchDialog, type DispatchTarget } from './DispatchDialog';
+import { agentBlocker, agentStandbyNote, distanceFromPickup, DispatchDialog, type DispatchTarget } from './DispatchDialog';
 import { OfferCountdown } from './OfferCountdown';
 
 /**
@@ -187,7 +187,7 @@ export function AssignmentView({ orqspaceId, onOpenTask }: { orqspaceId: string;
                           {c.agent.displayName}
                         </span>
                         <span className="block truncate pl-4 text-[11.5px] text-muted-foreground">
-                          <span className="font-mono">{c.agent.orqUserId}</span> · {blocker ?? av.label} · seen {timeAgo(c.agent.lastLocationAt)}
+                          <span className="font-mono">{c.agent.orqUserId}</span> · {blocker ?? agentStandbyNote(c) ?? av.label} · seen {timeAgo(c.agent.lastLocationAt)}
                         </span>
                       </span>
                       <span className="tabular text-right text-[12.5px]">

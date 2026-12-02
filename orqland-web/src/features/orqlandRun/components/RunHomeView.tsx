@@ -20,7 +20,8 @@ import type { RunViewProps } from './RunShell';
 /** Screen 1 — Run Home: availability, the active job and its next action, offers, today, warnings. */
 export function RunHomeView({ home, tracking, go }: RunViewProps) {
   const p = home.profile;
-  const active = home.activeTasks[0] ?? null;
+  const active = home.activeTasks.find((t) => !t.standby) ?? home.activeTasks[0] ?? null;
+  const standby = home.activeTasks.filter((t) => t.standby && t.id !== active?.id);
   const todayTotal = Number(home.today.estimated) + Number(home.today.approved) + Number(home.today.paid);
 
   return (
@@ -29,9 +30,22 @@ export function RunHomeView({ home, tracking, go }: RunViewProps) {
 
       {active && <ActiveJobCard task={active} tracking={tracking} onOpen={() => go('deliveries', { view: 'active', task: active.id })} />}
 
+      {standby.map((t) => (
+        <RunCard key={t.id} className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-muted-foreground">Up next · on standby</p>
+            <p className="truncate text-[15px] font-semibold">{t.orqspaceName}</p>
+            <p className="text-[12px] text-muted-foreground">Starts automatically when your current delivery is done.</p>
+          </div>
+          <button type="button" onClick={() => go('deliveries', { view: 'active', task: t.id })} className="shrink-0 text-[12.5px] font-medium underline underline-offset-2">
+            View
+          </button>
+        </RunCard>
+      ))}
+
       {home.openOffers.length > 0 && (
         <section aria-label="Delivery requests" className="space-y-3">
-          <OfferCard offer={home.openOffers[0].offer} task={home.openOffers[0].task} onAccepted={(id) => go('deliveries', { view: 'active', task: id })} />
+          <OfferCard offer={home.openOffers[0].offer} task={home.openOffers[0].task} busy={!!active} onAccepted={(id) => go('deliveries', { view: 'active', task: id })} />
           {home.openOffers.length > 1 && (
             <button type="button" onClick={() => go('deliveries', { view: 'requests' })} className="flex w-full items-center justify-between rounded-xl border border-border bg-card px-4 py-3 text-[13px] font-medium">
               {home.openOffers.length - 1} more request{home.openOffers.length > 2 ? 's' : ''} <ArrowRight className="size-4" />

@@ -190,6 +190,12 @@ input ApproveRefundInput {
   providerReference: String
 }
 
+input AssignBookingStaffInput {
+  bookingId: ID!
+  name: String!
+  phone: String!
+}
+
 enum AssignmentStrategy {
   HYBRID
   LEAST_LOADED
@@ -413,6 +419,20 @@ input CostReportInput {
   periodMonth: String!
 }
 
+input CreateServiceInput {
+  allowRequests: Boolean
+  allowSlotBooking: Boolean
+  description: String
+  durationMinutes: Int
+  maxGuests: Int
+  orqspaceId: ID!
+  price: Float!
+  priceUnit: String
+  serviceRadiusKm: Float
+  serviceType: ServiceType!
+  title: String!
+}
+
 input CreateServiceSessionInput {
   capacity: Int!
   description: String
@@ -504,6 +524,7 @@ type DeliveryAgentSummary {
   lastLng: Float
   lastLocationAt: DateTime
   maxConcurrentTasks: Int!
+  onDelivery: Boolean!
   orqUserId: String!
   phone: String
   userId: ID!
@@ -697,6 +718,8 @@ type DeliveryTask {
   routeSource: String
   selfStaffName: String
   selfStaffPhone: String
+  standby: Boolean!
+  standbySince: DateTime
   status: DeliveryTaskStatus!
   taskNumber: String!
   updatedAt: DateTime!
@@ -874,6 +897,7 @@ type Mutation {
   approveDeliveryEarning(input: ApproveEarningInput!): DeliveryEarning!
   approveOrderCancellation(input: OrderActionInput!): Order!
   approveOrderRefund(input: ApproveRefundInput!): Order!
+  assignBookingStaff(input: AssignBookingStaffInput!): ServiceBooking!
   attachOrderInvoice(fileId: ID!, orderId: ID!): OrderDocument!
   bookService(input: BookServiceInput!): ServiceBooking!
   bookSessionSeat(input: BookSessionInput!): ServiceBooking!
@@ -898,6 +922,7 @@ type Mutation {
   confirmDeliveryReturned(input: TaskActionInput!): DeliveryTask!
   confirmRentalHandover(input: RentalActionInput!): Rental!
   confirmRentalReturn(input: ConfirmRentalReturnInput!): Rental!
+  createService(input: CreateServiceInput!): ServiceOffering!
   createServiceSession(input: CreateServiceSessionInput!): ServiceSession!
   createServiceSlots(input: CreateServiceSlotsInput!): [ServiceSlot!]!
   createSupportTicket(input: CreateSupportTicketInput!): SupportTicket!
@@ -1489,7 +1514,8 @@ type Query {
   rentableItems(orqspaceId: ID!): [RentalOffering!]!
   runHome: RunHome!
   searchDeliveryAgent(input: SearchDeliveryAgentInput!): AgentSearchResult!
-  serviceSlots(from: DateTime!, listingId: ID!, to: DateTime!): [ServiceSlot!]!
+  serviceBusyTimes(from: DateTime!, listingId: ID!, to: DateTime!): [ServiceBusyTime!]!
+  serviceSlots(from: DateTime!, includeBooked: Boolean! = false, listingId: ID!, to: DateTime!): [ServiceSlot!]!
   workspaceAdmins(orqspaceId: ID!): [WorkspaceAdmin!]!
 }
 
@@ -1799,6 +1825,8 @@ type ServiceBooking {
   acceptedAt: DateTime
   actions: [String!]!
   arrivedAt: DateTime
+  assignedStaffName: String
+  assignedStaffPhone: String
   bookingNumber: String!
   cancellationReason: String
   cancelledAt: DateTime
@@ -1822,8 +1850,10 @@ type ServiceBooking {
   listingId: ID
   meetingLink: String
   mode: ServiceBookingMode!
+  navigationUrl: String
   nextStep: ServiceBookingStatus
   nextStepLabel: String
+  nextStepOpensAt: DateTime
   orqspaceId: ID!
   orqspaceName: String
   paymentMethod: OrderPaymentMethod!
@@ -1852,6 +1882,7 @@ type ServiceBooking {
   serviceType: ServiceType!
   sessionId: ID
   slotId: ID
+  staffAssignedAt: DateTime
   startsAt: DateTime!
   status: ServiceBookingStatus!
   statusTitle: String!
@@ -1891,6 +1922,11 @@ enum ServiceBookingStatus {
   REJECTED
   TIME_PROPOSED
   TRAVELLING
+}
+
+type ServiceBusyTime {
+  end: DateTime!
+  start: DateTime!
 }
 
 type ServiceOffering {

@@ -489,6 +489,11 @@ export const deliveryTasks = pgTable(
     recalledAt: ts('recalled_at'),
     recallReason: text('recall_reason'),
     returnedAt: ts('returned_at'),
+    /**
+     * Multi-workspace standby: the agent accepted this delivery while busy on another one whose route does not
+     * overlap. It waits (status ACCEPTED) until the current delivery ends, then this is cleared and the agent starts it.
+     */
+    standbySince: ts('standby_since'),
     measuredDistanceKm: km('measured_distance_km'),
     codAmount: numeric('cod_amount', { precision: 12, scale: 2 }).notNull().default('0'),
     deliveryOtpHash: char('delivery_otp_hash', { length: 64 }),

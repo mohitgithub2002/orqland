@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import { bookingKeys, useBookingSummary, useOrqspaceBookings } from '../hooks/useBookings';
 import { BOOKING_TABS, type BookingQueue } from '../types/booking.types';
 import { BookingCard } from './BookingCards';
+import { CustomerArrivedPopup } from './CustomerArrivedPopup';
 import { ServicesSetup } from './ServicesSetup';
 import { SessionsPanel } from './SessionsPanel';
 
@@ -62,8 +63,8 @@ export function BookingsPage() {
 
       <section aria-label="Summary" className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Summary icon={<IndianRupee className="size-5" />} tone="bg-green-100 text-green-700" label="Total sales" value={summary.data ? formatMoney(summary.data.totalSales) : '—'} foot="completed this month" />
-        <Summary icon={<Inbox className="size-5" />} tone="bg-sky-100 text-sky-700" label="Requests" value={summary.data?.requests ?? '—'} foot="waiting for you" onClick={() => set({ view: null, tab: 'REQUESTS' })} />
-        <Summary icon={<Timer className="size-5" />} tone="bg-amber-100 text-amber-700" label="Ongoing" value={summary.data?.ongoing ?? '—'} foot={`${summary.data?.today ?? 0} more today`} onClick={() => set({ view: null, tab: 'ONGOING' })} />
+        <Summary icon={<Inbox className="size-5" />} tone="bg-sky-100 text-sky-700" label="New" value={summary.data?.requests ?? '—'} foot="due within the hour" onClick={() => set({ view: null, tab: 'REQUESTS' })} />
+        <Summary icon={<Timer className="size-5" />} tone="bg-amber-100 text-amber-700" label="Ongoing" value={summary.data?.ongoing ?? '—'} foot={`${summary.data?.today ?? 0} processing`} onClick={() => set({ view: null, tab: 'ONGOING' })} />
         <Summary icon={<CheckCircle2 className="size-5" />} tone="bg-violet-100 text-violet-700" label="Completed" value={summary.data?.completed ?? '—'} foot="this month" onClick={() => set({ view: null, tab: 'COMPLETED' })} />
       </section>
 
@@ -91,6 +92,7 @@ export function BookingsPage() {
       )}
       {view === 'sessions' && <SessionsPanel orqspaceId={orqspaceId} />}
       {view === 'setup' && <ServicesSetup orqspaceId={orqspaceId} />}
+      <CustomerArrivedPopup orqspaceId={orqspaceId} />
     </div>
   );
 }

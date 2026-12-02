@@ -227,6 +227,7 @@ export class TaskQueryService {
         dropoffLng: hideDropoff || task.dropoffLng === null ? null : Number(task.dropoffLng),
         estimatedEarnings,
         requiresOtp: !!task.deliveryOtpHash,
+        standby: !!task.standbySince,
         currentOffer: viewer.kind === 'AGENT' && offer?.agentUserId !== viewer.agentUserId ? null : offer,
         selfStaffPhone: viewer.kind === 'WORKSPACE' ? task.selfStaffPhone : null,
       };

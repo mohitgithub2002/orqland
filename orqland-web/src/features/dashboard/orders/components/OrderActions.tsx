@@ -10,6 +10,7 @@ import { useOrderAction } from '../hooks/useOrders';
 import type { Order } from '../types/order.types';
 import { cancelPending, DEFAULT_PREP_MINUTES, hasActiveDelivery, isPickupOrder, PREP_EXTENSION_MINUTES } from '../utils/order-display';
 import { ActionButton, InlineError } from './cards/parts';
+import { PickupVerifyDialog } from './cards/PickupVerifyDialog';
 import { MarkReturnedDialog } from './MarkReturnedDialog';
 
 /** Delivery Management page route — adjust if your dashboard routes differ. */
@@ -26,6 +27,7 @@ export function OrderActions({ order, orqspaceId }: { order: Order; orqspaceId: 
   const [dispatch, setDispatch] = useState<'dispatch' | 'reassign' | null>(null);
   const [returnOpen, setReturnOpen] = useState(false);
   const [completeOpen, setCompleteOpen] = useState(false);
+  const [verifyOpen, setVerifyOpen] = useState(false);
   const run = (name: OrderActionName, input: Record<string, unknown> = {}) => action.mutate({ name, input: { orderId: order.id, ...input } });
   const steps = async (names: OrderActionName[]) => {
     try {
@@ -72,7 +74,7 @@ export function OrderActions({ order, orqspaceId }: { order: Order; orqspaceId: 
     case 'PREPARING':
       b.push(
         <ActionButton key="ready" disabled={pending} onClick={() => (pickup ? void steps(['markOrderReady', 'markOrderAwaitingPickup']) : run('markOrderReady'))}>
-          {pickup ? 'Prepared · ready for pickup' : 'Mark as prepared'}
+          {pickup ? 'Prepared · wait for customer' : 'Mark as prepared'}
         </ActionButton>,
         <ActionButton key="extend" variant="soft" disabled={pending} onClick={() => run('extendOrderPreparation', { minutes: PREP_EXTENSION_MINUTES })}>
           +{PREP_EXTENSION_MINUTES} Mins
@@ -94,11 +96,8 @@ export function OrderActions({ order, orqspaceId }: { order: Order; orqspaceId: 
       break;
     case 'AWAITING_CUSTOMER_PICKUP':
       b.push(
-        <ActionButton key="collected" disabled={pending} onClick={() => run('confirmCustomerPickup')}>
-          Customer collected
-        </ActionButton>,
-        <ActionButton key="back" variant="soft" disabled={pending} onClick={() => run('reopenOrderForFulfilment')}>
-          Change fulfilment
+        <ActionButton key="collected" disabled={pending} onClick={() => setVerifyOpen(true)}>
+          Verify & hand over
         </ActionButton>,
       );
       break;
@@ -165,6 +164,15 @@ export function OrderActions({ order, orqspaceId }: { order: Order; orqspaceId: 
         />
       )}
       {completeOpen && d && <CompleteSelfDeliveryDialog task={d} onClose={() => setCompleteOpen(false)} />}
+      {verifyOpen && (
+        <PickupVerifyDialog
+          order={order}
+          pending={pending}
+          error={action.error ? gqlErrorMessage(action.error) : null}
+          onClose={() => setVerifyOpen(false)}
+          onConfirm={(input) => action.mutate({ name: 'confirmCustomerPickup', input: { orderId: order.id, ...input } }, { onSuccess: () => setVerifyOpen(false) })}
+        />
+      )}
       {returnOpen && <MarkReturnedDialog open onOpenChange={setReturnOpen} orderId={order.id} />}
     </div>
   );

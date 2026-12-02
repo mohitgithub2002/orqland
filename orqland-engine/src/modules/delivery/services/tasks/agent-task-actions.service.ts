@@ -7,7 +7,10 @@ import { deliveryAgentProfiles, deliveryOffers, orders, type DeliveryTaskStatus 
 import type { CompleteDeliveryInput, FailDeliveryInput, OfferResponseInput, TaskActionInput } from '../../dto/inputs/task.inputs';
 import type { DeliveryTaskType } from '../../dto/types/delivery-task.type';
 import { assessAgentKyc } from '../../helpers/agent-eligibility';
+import { toLatLng } from '../../helpers/geo';
 import { checkPickupGeofence } from '../../helpers/pickup-geofence';
+import { routesOverlap, type RouteLeg } from '../../helpers/route-overlap';
+import type { AgentLiveTask, AgentProfileRow } from '../agents/agent-directory.service';
 import { AgentDirectoryService } from '../agents/agent-directory.service';
 import { CodService } from '../cod/cod.service';
 import { ConnectionsService } from '../connections/connections.service';
@@ -38,9 +41,16 @@ export class AgentTaskActionsService {
     private readonly files: DeliveryFilesService,
   ) {}
 
-  /** Atomic accept: only one agent can ever win a task; the per-km rate is snapshotted now. */
+  /**
+   * Atomic accept: only one agent can ever win a task; the per-km rate is snapshotted now.
+   *
+   * Multi-workspace: an agent already on a delivery (any workspace) may accept one more request. If the routes overlap
+   * it runs together with the current delivery (pick up and drop both); otherwise it goes on standby and starts when
+   * the current delivery ends.
+   */
   async acceptOffer(user: AuthUser, input: OfferResponseInput): Promise<DeliveryTaskType> {
     const actor = this.agentActor(user);
+    let wentOnStandby = false;
     const taskId = await this.db.transaction(async (tx) => {
       const [offer] = await tx
         .select()
@@ -57,8 +67,14 @@ export class AgentTaskActionsService {
       const [profile] = await tx.select().from(deliveryAgentProfiles).where(eq(deliveryAgentProfiles.userId, user.id)).for('update');
       const kyc = assessAgentKyc(profile);
       if (!kyc.valid) throw new BadRequestException(`You cannot accept deliveries: ${kyc.reasons.join('; ')}`);
-      const load = (await this.directory.activeTaskCounts([user.id], tx)).get(user.id) ?? 0;
-      if (load >= profile.maxConcurrentTasks) throw new BadRequestException('Finish your current delivery first');
+      const live = (await this.directory.liveTasks([user.id], tx)).get(user.id) ?? [];
+      let standby = false;
+      if (live.length >= profile.maxConcurrentTasks || live.some((t) => t.orqspaceId !== task.orqspaceId)) {
+        if (live.some((t) => t.standby)) throw new BadRequestException('You already have a delivery on standby. Finish your current delivery first');
+        const next = { pickup: toLatLng(task.pickupLat, task.pickupLng), dropoff: toLatLng(task.dropoffLat, task.dropoffLng) };
+        standby = !live.every((t) => routesOverlap(remainingLeg(t, profile), next, deliveryConfig.routeOverlapKm));
+      }
+      wentOnStandby = standby;
       const connection = await this.connections.activeConnection(tx, task.orqspaceId, user.id);
       if (!connection) throw new BadRequestException('You are no longer connected to this workspace');
       if (connection.disconnectRequestStatus === 'REQUESTED') {
@@ -73,11 +89,13 @@ export class AgentTaskActionsService {
           ratePerKmSnapshot: connection.currentRatePerKm,
           needsAttention: false,
           attentionReason: null,
+          standbySince: standby ? new Date() : null,
         },
-        metadata: { offerId: offer.id, ratePerKm: connection.currentRatePerKm },
+        metadata: { offerId: offer.id, ratePerKm: connection.currentRatePerKm, ...(standby ? { standby: true } : {}) },
       });
       return task.id;
     });
+    if (wentOnStandby) await this.notifyWorkspace(taskId, 'Agent accepted — on standby until their current delivery ends');
     return this.query.getForAgent(user.id, taskId);
   }
 
@@ -119,6 +137,7 @@ export class AgentTaskActionsService {
       if (!['ACCEPTED', 'ARRIVING_AT_PICKUP'].includes(task.status)) {
         throw new ConflictException({ code: 'TASK_STATUS_CHANGED', message: `This delivery is ${task.status.toLowerCase().replace(/_/g, ' ')}` });
       }
+      assertNotOnStandby(task);
       const geofence = checkPickupGeofence(
         { pickupLat: task.pickupLat, pickupLng: task.pickupLng, lat: input.lat, lng: input.lng, accuracyM: input.accuracyM },
         deliveryConfig.pickupGeofenceMeters,
@@ -210,6 +229,7 @@ export class AgentTaskActionsService {
     await this.db.transaction(async (tx) => {
       const task = await this.transitions.lock(tx, input.taskId);
       if (task.agentUserId !== user.id) throw new NotFoundException('Delivery not found');
+      if (to === 'ARRIVING_AT_PICKUP') assertNotOnStandby(task);
       await this.transitions.apply(tx, task, to, actor, { reason: reason ?? null, lat: input.lat, lng: input.lng });
     });
     return this.query.getForAgent(user.id, input.taskId);
@@ -231,4 +251,21 @@ export class AgentTaskActionsService {
       await this.notifier.sendToWorkspace(orqspaceId, { type: 'DELIVERY_UNASSIGNED', title: 'Delivery needs an agent', body: outcome.attentionReason });
     }
   }
+}
+
+/** A standby delivery cannot be started until the agent's current delivery ends. */
+function assertNotOnStandby(task: { standbySince: Date | null }) {
+  if (task.standbySince) {
+    throw new ConflictException({ code: 'TASK_ON_STANDBY', message: 'This delivery is on standby. Finish your current delivery first — it starts automatically after that.' });
+  }
+}
+
+/** What the agent still has to drive for a delivery in progress. */
+function remainingLeg(t: AgentLiveTask, profile: AgentProfileRow): RouteLeg {
+  const agent = toLatLng(profile.lastLat, profile.lastLng);
+  const pickup = toLatLng(t.pickupLat, t.pickupLng);
+  const dropoff = toLatLng(t.dropoffLat, t.dropoffLng);
+  if (t.status === 'RECALLED') return { from: agent ?? dropoff, to: pickup };
+  if (t.status === 'PICKED_UP' || t.status === 'IN_TRANSIT') return { from: agent ?? pickup, to: dropoff };
+  return { from: pickup, to: dropoff };
 }

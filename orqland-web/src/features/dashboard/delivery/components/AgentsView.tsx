@@ -26,7 +26,7 @@ const searchSchema = z.object({ orqUserId: z.string().trim().regex(/^[A-Za-z0-9]
 const inviteSchema = z.object({ ratePerKm: RATE, message: z.string().max(280, 'Keep the message under 280 characters').optional() });
 const rateSchema = z.object({ ratePerKm: RATE, reason: z.string().trim().min(3, 'Explain the change (shown to the agent)').max(280) });
 
-/** Agent directory & Orq ID search, connection management, per-km rates and disconnect requests (guide §4). */
+/** Agent directory & Orq ID search, connection management, per-km rates and removal requests (guide §4). */
 export function AgentsView({ orqspaceId }: { orqspaceId: string }) {
   const live = useDeliveryAgents(orqspaceId);
   const history = useDeliveryAgents(orqspaceId, ['DISCONNECTED', 'DECLINED', 'EXPIRED', 'CANCELLED']);
@@ -58,7 +58,7 @@ export function AgentsView({ orqspaceId }: { orqspaceId: string }) {
                 <TH>Agent</TH>
                 <TH>Availability</TH>
                 <TH>Verification</TH>
-                <TH align="right">Rate / km</TH>
+                <TH align="right">Rate per km</TH>
                 <TH align="right">Active</TH>
                 <TH>Connected</TH>
                 <TH />
@@ -91,21 +91,21 @@ export function AgentsView({ orqspaceId }: { orqspaceId: string }) {
                         <StatusDot tone={kyc.tone} label={kyc.label} className="text-[12.5px]" />
                       </TD>
                       <TD align="right" className="font-medium">
-                        {formatMoney(c.currentRatePerKm)}
+                        {formatMoney(c.currentRatePerKm)}/km
                       </TD>
                       <TD align="right">{c.activeTaskCount}</TD>
                       <TD className="text-[12.5px]">
                         {formatDate(c.activatedAt)}
                         {pendingDisconnect && (
                           <span className="mt-0.5 block">
-                            <StatusDot tone="warning" label={`Disconnect pending (${c.disconnectRequestedByRole === 'AGENT' ? 'agent' : 'workspace'})`} className="text-[11.5px]" />
+                            <StatusDot tone="warning" label={`Removal pending (${c.disconnectRequestedByRole === 'AGENT' ? 'agent' : 'workspace'})`} className="text-[11.5px]" />
                           </span>
                         )}
                       </TD>
                       <TD align="right">
                         <div className="flex justify-end gap-1.5">
                           <Button size="sm" variant="outline" onClick={() => setRateFor(c)}>
-                            Rate
+                            Edit rate per km
                           </Button>
                           {pendingDisconnect ? (
                             c.disconnectRequestedByRole !== 'AGENT' && (
@@ -115,7 +115,7 @@ export function AgentsView({ orqspaceId }: { orqspaceId: string }) {
                             )
                           ) : (
                             <Button size="sm" variant="ghost" onClick={() => setDisconnectFor(c)}>
-                              Disconnect
+                              Remove
                             </Button>
                           )}
                         </div>
@@ -126,7 +126,7 @@ export function AgentsView({ orqspaceId }: { orqspaceId: string }) {
                         <td colSpan={7} className="px-4 py-3">
                           <div className="grid gap-4 text-[12.5px] md:grid-cols-3">
                             <div>
-                              <SectionLabel className="mb-1">Rate history</SectionLabel>
+                              <SectionLabel className="mb-1">Rate per km history</SectionLabel>
                               <ul className="space-y-0.5">
                                 {(c.rateHistory ?? []).map((r) => (
                                   <li key={r.id} className="tabular">
@@ -142,14 +142,14 @@ export function AgentsView({ orqspaceId }: { orqspaceId: string }) {
                               <p className="text-muted-foreground">Vehicle {c.agent.vehicleCategory.toLowerCase().replace('_', ' ')}</p>
                             </div>
                             <div>
-                              <SectionLabel className="mb-1">Disconnection</SectionLabel>
+                              <SectionLabel className="mb-1">Removal</SectionLabel>
                               {pendingDisconnect ? (
                                 <p>
                                   Requested {formatDateTime(c.disconnectRequestedAt)} — “{c.disconnectRequestReason}”. No new offers are sent; it completes when the agent’s {c.activeTaskCount} active
                                   deliver{c.activeTaskCount === 1 ? 'y' : 'ies'} finish.
                                 </p>
                               ) : (
-                                <p className="text-muted-foreground">None requested. Completed deliveries and earnings are kept after a disconnection.</p>
+                                <p className="text-muted-foreground">None requested. Completed deliveries and earnings are kept after an agent is removed.</p>
                               )}
                             </div>
                           </div>
@@ -173,7 +173,7 @@ export function AgentsView({ orqspaceId }: { orqspaceId: string }) {
             <THead>
               <tr>
                 <TH>Agent</TH>
-                <TH align="right">Offered rate</TH>
+                <TH align="right">Offered rate per km</TH>
                 <TH>Sent</TH>
                 <TH>Expires</TH>
                 <TH />
@@ -354,7 +354,7 @@ function RateDialog({ connection: c, onClose }: { connection: AgentConnection; o
       <DialogContent className="ops-theme">
         <form noValidate onSubmit={form.handleSubmit((v) => update.mutate({ connectionId: c.id, ...v }, { onSuccess: onClose }))} className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>Rate for {c.agent.displayName}</DialogTitle>
+            <DialogTitle>Rate per km for {c.agent.displayName}</DialogTitle>
             <DialogDescription>Applies to deliveries accepted from now on. Accepted and completed deliveries keep their original rate.</DialogDescription>
           </DialogHeader>
           <FormField id="rate" label="Rate per km (₹)" error={form.formState.errors.ratePerKm?.message}>
@@ -369,7 +369,7 @@ function RateDialog({ connection: c, onClose }: { connection: AgentConnection; o
               Back
             </Button>
             <Button type="submit" disabled={update.isPending}>
-              {update.isPending ? 'Saving…' : 'Update rate'}
+              {update.isPending ? 'Saving…' : 'Update rate per km'}
             </Button>
           </DialogFooter>
         </form>
@@ -385,13 +385,13 @@ function DisconnectDialog({ connection: c, onClose }: { connection: AgentConnect
     <ReasonDialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={busy ? `Schedule disconnection of ${c.agent.displayName}` : `Disconnect ${c.agent.displayName}?`}
+      title={busy ? `Schedule removal of ${c.agent.displayName}` : `Remove ${c.agent.displayName}?`}
       description={
         busy
-          ? `${c.agent.displayName} has ${c.activeTaskCount} active deliver${c.activeTaskCount === 1 ? 'y' : 'ies'}. They stop receiving new offers now, and the connection closes automatically when those deliveries finish. You can also reassign them first from Live map.`
+          ? `${c.agent.displayName} has ${c.activeTaskCount} active deliver${c.activeTaskCount === 1 ? 'y' : 'ies'}. They stop receiving new offers now, and they are removed automatically when those deliveries finish. You can also reassign them first from Live map.`
           : 'The agent stops receiving this workspace’s deliveries. Their completed deliveries and earnings are kept.'
       }
-      confirmLabel={busy ? 'Schedule disconnection' : 'Disconnect'}
+      confirmLabel={busy ? 'Schedule removal' : 'Remove'}
       destructive
       pending={disconnect.isPending}
       error={disconnect.error ? gqlErrorMessage(disconnect.error) : null}

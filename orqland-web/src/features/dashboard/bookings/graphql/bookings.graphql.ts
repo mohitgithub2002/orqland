@@ -3,9 +3,9 @@ import { gql } from 'graphql-request';
 const ADDRESS = `recipientName recipientPhone doorNo street landmark city state pincode latitude longitude`;
 export const BOOKING_FIELDS = `
   id bookingNumber orqspaceId orqspaceName listingId sessionId serviceType mode status statusTitle title imageUrl durationMinutes guests priceUnit unitPrice totalAmount
-  paymentMethod paymentStatus distanceKm travelMinutes customerNote requestedStart requestedEnd scheduledStart scheduledEnd
+  paymentMethod paymentStatus distanceKm travelMinutes assignedStaffName assignedStaffPhone staffAssignedAt navigationUrl customerNote requestedStart requestedEnd scheduledStart scheduledEnd
   proposedStart proposedEnd proposedByRole proposalNote proposalStatus proposalCount startsAt endsAt customerArrivedAt serviceStartedAt completedAt
-  rejectionReason cancellationReason cancelledByRole remainingMinutes progress delayMinutes supportWindowEndsAt nextStep nextStepLabel actions meetingLink createdAt
+  rejectionReason cancellationReason cancelledByRole remainingMinutes progress delayMinutes supportWindowEndsAt nextStep nextStepLabel nextStepOpensAt actions meetingLink createdAt
   customerSnapshot { name phone email orqUserId }
   serviceAddress { ${ADDRESS} }
 `;
@@ -17,6 +17,7 @@ export const ORQSPACE_BOOKINGS = gql`query OrqspaceBookings($filter: OrqspaceBoo
 export const ORQSPACE_BOOKING = gql`query OrqspaceBooking($bookingId: ID!) { orqspaceBooking(bookingId: $bookingId) { ${BOOKING_FIELDS} events { id toStatus actorRole reason createdAt } } }`;
 export const BOOKING_SUMMARY = gql`query OrqspaceBookingSummary($orqspaceId: ID!) { orqspaceBookingSummary(orqspaceId: $orqspaceId) { totalSales ongoing completed requests today tabs { queue count } } }`;
 export const SERVICE_OFFERINGS = gql`query OrqspaceServiceOfferings($orqspaceId: ID!) { orqspaceServiceOfferings(orqspaceId: $orqspaceId) { ${OFFERING} } }`;
+export const CREATE_SERVICE = gql`mutation CreateService($input: CreateServiceInput!) { createService(input: $input) { ${OFFERING} } }`;
 export const UPSERT_OFFERING = gql`mutation UpsertServiceOffering($input: UpsertServiceOfferingInput!) { upsertServiceOffering(input: $input) { ${OFFERING} } }`;
 export const CREATE_SLOTS = gql`mutation CreateServiceSlots($input: CreateServiceSlotsInput!) { createServiceSlots(input: $input) { ${SLOT} } }`;
 export const WORKSPACE_SLOTS = gql`query OrqspaceServiceSlots($listingId: ID!, $from: DateTime!, $to: DateTime!) { orqspaceServiceSlots(listingId: $listingId, from: $from, to: $to) { ${SLOT} } }`;
@@ -38,6 +39,7 @@ export const BOOKING_ACTIONS = {
   markBookingNoShow: bookingMutation('markBookingNoShow', 'BookingActionInput'),
   markBookingCustomerArrived: bookingMutation('markBookingCustomerArrived', 'BookingActionInput'),
   markBookingPaid: bookingMutation('markBookingPaid', 'BookingActionInput'),
+  assignBookingStaff: bookingMutation('assignBookingStaff', 'AssignBookingStaffInput'),
   cancelBookingByWorkspace: bookingMutation('cancelBookingByWorkspace', 'BookingReasonInput'),
   // customer
   bookService: bookingMutation('bookService', 'BookServiceInput'),
@@ -63,6 +65,8 @@ export type SessionActionName = keyof typeof SESSION_ACTIONS;
 
 // customer
 export const BOOKABLE_SERVICES = gql`query BookableServices($orqspaceId: ID!) { bookableServices(orqspaceId: $orqspaceId) { ${OFFERING} } }`;
-export const OPEN_SLOTS = gql`query ServiceSlots($listingId: ID!, $from: DateTime!, $to: DateTime!) { serviceSlots(listingId: $listingId, from: $from, to: $to) { ${SLOT} } }`;
+export const OPEN_SLOTS = gql`query ServiceSlots($listingId: ID!, $from: DateTime!, $to: DateTime!) { serviceSlots(listingId: $listingId, from: $from, to: $to, includeBooked: true) { ${SLOT} } }`;
+/** Times already booked for a one-at-a-time service — shown as unavailable before the customer picks a time. */
+export const BUSY_TIMES = gql`query ServiceBusyTimes($listingId: ID!, $from: DateTime!, $to: DateTime!) { serviceBusyTimes(listingId: $listingId, from: $from, to: $to) { start end } }`;
 export const BOOKABLE_SESSIONS = gql`query BookableSessions($orqspaceId: ID!) { bookableSessions(orqspaceId: $orqspaceId) { ${SESSION_FIELDS} } }`;
 export const MY_BOOKINGS = gql`query MyServiceBookings { myServiceBookings { total items { ${BOOKING_FIELDS} } } }`;

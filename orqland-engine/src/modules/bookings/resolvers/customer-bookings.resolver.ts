@@ -3,7 +3,7 @@ import { Args, ID, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { CurrentUser, type AuthUser } from '@/core/decorators/current-user.decorator';
 import { GqlAuthGuard } from '@/core/guards/gql-auth.guard';
 import { BookingActionInput, BookingReasonInput, BookServiceInput, BookSessionInput, ProposeBookingTimeInput, RespondToProposalInput } from '../dto/inputs/booking.inputs';
-import { ServiceBookingPageType, ServiceBookingType, ServiceOfferingType, ServiceSessionType, ServiceSlotType } from '../dto/types/booking.type';
+import { ServiceBookingPageType, ServiceBookingType, ServiceBusyTimeType, ServiceOfferingType, ServiceSessionType, ServiceSlotType } from '../dto/types/booking.type';
 import { BookingQueryService } from '../services/booking-query.service';
 import { ServiceBookingsService } from '../services/service-bookings.service';
 import { ServiceOfferingsService } from '../services/service-offerings.service';
@@ -25,9 +25,21 @@ export class CustomerBookingsResolver {
     return this.offerings.listBookable(orqspaceId);
   }
 
+  /** Open future slots. With `includeBooked`, slots with no room left are listed too (available = 0) so they show as booked. */
   @Query(() => [ServiceSlotType])
-  serviceSlots(@Args('listingId', { type: () => ID }) listingId: string, @Args('from') from: Date, @Args('to') to: Date) {
-    return this.offerings.slots(listingId, from, to);
+  serviceSlots(
+    @Args('listingId', { type: () => ID }) listingId: string,
+    @Args('from') from: Date,
+    @Args('to') to: Date,
+    @Args('includeBooked', { type: () => Boolean, defaultValue: false }) includeBooked: boolean,
+  ) {
+    return this.offerings.slots(listingId, from, to, false, includeBooked);
+  }
+
+  /** Times already booked for a one-at-a-time service, shown as unavailable before the customer picks a time. */
+  @Query(() => [ServiceBusyTimeType])
+  serviceBusyTimes(@Args('listingId', { type: () => ID }) listingId: string, @Args('from') from: Date, @Args('to') to: Date) {
+    return this.offerings.busyTimes(listingId, from, to);
   }
 
   @Query(() => [ServiceSessionType])

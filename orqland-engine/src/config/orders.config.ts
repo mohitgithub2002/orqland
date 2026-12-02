@@ -21,6 +21,8 @@ export const ordersConfig = {
   preparationExtensionMinutes: num('ORDER_PREPARATION_EXTENSION_MINUTES', 2),
   /** Customers can request a return for this many hours after delivery / pickup (0 = no limit). */
   returnWindowHours: num('ORDER_RETURN_WINDOW_HOURS', 48),
+  /** A scheduled delivery or pickup must be at least this many minutes from now. */
+  minScheduleLeadMinutes: num('ORDER_MIN_SCHEDULE_LEAD_MINUTES', 60),
   /** How far ahead a customer can schedule a delivery or pickup. */
   maxScheduleDays: num('ORDER_MAX_SCHEDULE_DAYS', 14),
   /** Scheduled orders stay in Upcoming until this many minutes before the scheduled time, then move to New / Processing. */

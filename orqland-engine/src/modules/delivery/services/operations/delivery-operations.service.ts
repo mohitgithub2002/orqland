@@ -17,7 +17,7 @@ import {
 } from '@/infrastructure/database/schema';
 import { OrqspaceAccessService } from '@/modules/orders/services/shared/orqspace-access.service';
 import type { DeliveryOperationsType, SlaBreachType } from '../../dto/types/operations.type';
-import { displayNameOf } from '../agents/agent-directory.service';
+import { AgentDirectoryService, displayNameOf } from '../agents/agent-directory.service';
 import { DeliverySettingsService } from '../settings/delivery-settings.service';
 
 const minutes = (ms: number) => Math.round((ms / 60_000) * 10) / 10;
@@ -33,6 +33,7 @@ export class DeliveryOperationsService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly access: OrqspaceAccessService,
     private readonly settings: DeliverySettingsService,
+    private readonly directory: AgentDirectoryService,
   ) {}
 
   async overview(user: AuthUser, orqspaceId: string, now = new Date()): Promise<DeliveryOperationsType> {
@@ -118,6 +119,10 @@ export class DeliveryOperationsService {
           .groupBy(deliveryTasks.agentUserId)
       : [];
     const loadByAgent = new Map(workload.map((w) => [w.agentUserId, w]));
+    // Deliveries in progress for any workspace: an agent on a delivery is never shown as available.
+    const anyLoad = await this.directory.activeTaskCounts(agentIds);
+    const shownAvailability = (a: (typeof agents)[number]) =>
+      a.profile.availability === 'ONLINE' && (anyLoad.get(a.profile.userId) ?? 0) > 0 ? 'BUSY' : a.profile.availability;
     const staleMs = deliveryConfig.staleLocationSeconds * 1000;
 
     const [cod] = await this.db
@@ -183,8 +188,8 @@ export class DeliveryOperationsService {
       agents: {
         connected: agents.length,
         connectionLimit: deliveryConfig.maxAgentsPerWorkspace,
-        online: agents.filter((a) => a.profile.availability === 'ONLINE').length,
-        busy: agents.filter((a) => a.profile.availability === 'BUSY').length,
+        online: agents.filter((a) => shownAvailability(a) === 'ONLINE').length,
+        busy: agents.filter((a) => shownAvailability(a) === 'BUSY').length,
         offline: agents.filter((a) => a.profile.availability === 'OFFLINE').length,
         staleLocation: agents.filter(
           (a) => a.profile.availability !== 'OFFLINE' && (!a.profile.lastLocationAt || now.getTime() - a.profile.lastLocationAt.getTime() > staleMs),
@@ -193,7 +198,7 @@ export class DeliveryOperationsService {
           agentUserId: a.profile.userId,
           displayName: displayNameOf(a.user),
           orqUserId: a.user.orqUserId,
-          availability: a.profile.availability,
+          availability: shownAvailability(a),
           activeTasks: loadByAgent.get(a.profile.userId)?.active ?? 0,
           deliveredToday: loadByAgent.get(a.profile.userId)?.deliveredToday ?? 0,
           maxConcurrentTasks: a.profile.maxConcurrentTasks,

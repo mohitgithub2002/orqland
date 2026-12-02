@@ -74,8 +74,8 @@ export function ActiveJob({ task: t, tracking, onFinished }: { task: DeliveryTas
   const trace = useRunTrace(['PICKED_UP', 'IN_TRANSIT'].includes(t.status) ? t.id : null);
   const [completing, setCompleting] = useState(false);
   const [failing, setFailing] = useState(false);
-  const next = NEXT_STEP[t.status];
-  const st = metaOf(TASK_STATUS, t.status);
+  const next = t.standby ? undefined : NEXT_STEP[t.status];
+  const st = t.standby ? { tone: 'idle' as const, label: 'On standby' } : metaOf(TASK_STATUS, t.status);
   const beforePickup = ['ACCEPTED', 'ARRIVING_AT_PICKUP', 'RECALLED'].includes(t.status);
   const here = tracking.position ? { lat: Number(tracking.position.lat.toFixed(6)), lng: Number(tracking.position.lng.toFixed(6)) } : {};
   const accuracy = tracking.position?.accuracy;
@@ -123,6 +123,11 @@ export function ActiveJob({ task: t, tracking, onFinished }: { task: DeliveryTas
           </div>
           <StatusDot tone={st.tone} label={st.label} className="text-[12px]" />
         </div>
+        {t.standby && (
+          <p role="status" className="rounded-xl bg-muted px-3 py-2.5 text-[13px]">
+            <span className="font-semibold">On standby.</span> Finish your current delivery first — this one starts automatically after that.
+          </p>
+        )}
         {t.status === 'RECALLED' ? (
           <p role="alert" className="rounded-xl bg-red-50 px-3 py-2.5 text-[13px] text-red-800">
             <span className="font-semibold">Delivery cancelled by the workspace.</span> {t.recallReason ?? ''} Bring the order back to the pickup point.

@@ -247,10 +247,10 @@ describe('Order cards: preparation timer, tabs, cancel requests, returns, refund
     );
   });
 
-  it('scheduled orders must be at least 30 minutes ahead and sort by their time in Upcoming', async () => {
-    const soon = new Date(Date.now() + 10 * 60_000).toISOString();
+  it('scheduled orders must be at least 60 minutes ahead and sort by their time in Upcoming', async () => {
+    const soon = new Date(Date.now() + 45 * 60_000).toISOString();
     const bad = await place('orders-e2e-card-sched-bad', [{ listingId: SEED.listingSimple, quantity: 1 }], { scheduledFor: soon });
-    expect(bad.errors?.[0].message).toMatch(/at least 30 minutes/);
+    expect(bad.errors?.[0].message).toMatch(/at least 60 minutes/);
     const later = new Date(Date.now() + 26 * 3_600_000);
     const o = (await place('orders-e2e-card-sched', [{ listingId: SEED.listingSimple, quantity: 1 }], { scheduledFor: later.toISOString() })).data.placeOrder.orders[0];
     expect(new Date((await gql(SEED.owner, CARD, { id: o.id })).orqspaceOrder.scheduledFor).getTime()).toBe(later.getTime());

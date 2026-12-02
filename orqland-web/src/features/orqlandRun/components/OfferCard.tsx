@@ -23,7 +23,7 @@ const DECLINE_REASONS = ['Too far from me', 'Vehicle problem', 'Taking a break',
  * Delivery offer & acceptance (guide §5 "Delivery request behavior"): workspace, pickup → drop-off area,
  * distances, rate, estimated earnings (marked as an estimate), COD, and the response window.
  */
-export function OfferCard({ offer, task, onAccepted }: { offer: DeliveryOffer; task: DeliveryTask; onAccepted?: (taskId: string) => void }) {
+export function OfferCard({ offer, task, busy, onAccepted }: { offer: DeliveryOffer; task: DeliveryTask; busy?: boolean; onAccepted?: (taskId: string) => void }) {
   const accept = useRunAction('acceptOffer');
   const [declining, setDeclining] = useState(false);
   const tripKm = task.estimatedDistanceKm ? Number(task.estimatedDistanceKm) : null;
@@ -75,6 +75,11 @@ export function OfferCard({ offer, task, onAccepted }: { offer: DeliveryOffer; t
         )}
       </div>
 
+      {busy && (
+        <p className="rounded-xl bg-muted px-3 py-2.5 text-[12.5px]">
+          You are on a delivery. If this one is on the same route you can pick up and drop both; otherwise it waits on standby and starts when you finish.
+        </p>
+      )}
       {accept.error && <ErrorNote message={gqlErrorMessage(accept.error)} />}
       <div className="grid grid-cols-[1fr_2fr] gap-2">
         <BigAction variant="outline" onClick={() => setDeclining(true)}>

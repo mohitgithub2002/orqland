@@ -1,11 +1,23 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, count, eq, inArray } from 'drizzle-orm';
+import { and, asc, count, eq, inArray } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '@/infrastructure/database/drizzle.module';
 import { deliveryAgentProfiles, deliveryTasks, orqUsers } from '@/infrastructure/database/schema';
 import type { DbExecutor } from '@/core/utils/db-executor';
 import type { DeliveryAgentSummaryType } from '../../dto/types/agent.type';
 import { assessAgentKyc } from '../../helpers/agent-eligibility';
 import { AGENT_LOAD_STATUSES } from '../../helpers/delivery-state-machine';
+
+/** A delivery that occupies an agent: used for multi-workspace standby and route overlap. */
+export interface AgentLiveTask {
+  id: string;
+  orqspaceId: string;
+  status: (typeof deliveryTasks.$inferSelect)['status'];
+  standby: boolean;
+  pickupLat: string | null;
+  pickupLng: string | null;
+  dropoffLat: string | null;
+  dropoffLng: string | null;
+}
 
 export type AgentProfileRow = typeof deliveryAgentProfiles.$inferSelect;
 
@@ -30,6 +42,7 @@ export class AgentDirectoryService {
     const loads = await this.activeTaskCounts(ids, exec);
 
     for (const { user, profile } of rows) {
+      const load = loads.get(profile.userId) ?? 0;
       result.set(profile.userId, {
         userId: profile.userId,
         orqUserId: user.orqUserId,
@@ -37,7 +50,9 @@ export class AgentDirectoryService {
         avatar: user.avatar,
         phone: connected ? user.phone : null,
         agentStatus: profile.agentStatus,
-        availability: profile.availability,
+        // An agent on an active delivery is never shown as available — to any workspace (multi-workspace rule).
+        availability: load > 0 && profile.availability === 'ONLINE' ? 'BUSY' : profile.availability,
+        onDelivery: load > 0,
         vehicleCategory: profile.vehicleCategory,
         vehicleNumberMasked: profile.vehicleNumberMasked,
         kycValid: assessAgentKyc(profile).valid,
@@ -54,6 +69,31 @@ export class AgentDirectoryService {
 
   async summary(userId: string, connected: boolean, exec: DbExecutor = this.db) {
     return (await this.summaries([userId], connected, exec)).get(userId) ?? null;
+  }
+
+  /** Each agent's deliveries in progress (any workspace), oldest accepted first. */
+  async liveTasks(userIds: string[], exec: DbExecutor = this.db): Promise<Map<string, AgentLiveTask[]>> {
+    const result = new Map<string, AgentLiveTask[]>();
+    if (!userIds.length) return result;
+    const rows = await exec
+      .select({
+        id: deliveryTasks.id,
+        agentUserId: deliveryTasks.agentUserId,
+        orqspaceId: deliveryTasks.orqspaceId,
+        status: deliveryTasks.status,
+        standbySince: deliveryTasks.standbySince,
+        pickupLat: deliveryTasks.pickupLat,
+        pickupLng: deliveryTasks.pickupLng,
+        dropoffLat: deliveryTasks.dropoffLat,
+        dropoffLng: deliveryTasks.dropoffLng,
+      })
+      .from(deliveryTasks)
+      .where(and(inArray(deliveryTasks.agentUserId, [...new Set(userIds)]), inArray(deliveryTasks.status, AGENT_LOAD_STATUSES)))
+      .orderBy(asc(deliveryTasks.acceptedAt));
+    for (const { agentUserId, standbySince, ...t } of rows) {
+      result.set(agentUserId!, [...(result.get(agentUserId!) ?? []), { ...t, standby: !!standbySince }]);
+    }
+    return result;
   }
 
   async activeTaskCounts(userIds: string[], exec: DbExecutor = this.db): Promise<Map<string, number>> {

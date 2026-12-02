@@ -2,7 +2,7 @@ import { gql } from 'graphql-request';
 
 const PROFILE = `userId orqUserId displayName agentStatus availability licenceNumberLast4 licenceStatus licenceValidTo licenceNextDueAt vehicleNumberMasked vehicleCategory vehicleStatus vehicleNextDueAt lastFailureReason suspendedReason eligibleForAssignments kycAlerts licenceFrontFileId licenceBackFileId vehicleRcFileId`;
 const ADDRESS = `recipientName recipientPhone doorNo street landmark city pincode latitude longitude`;
-const TASK = `id taskNumber orderNumber orqspaceId orqspaceName status mode codAmount requiresOtp estimatedDistanceKm estimatedEarnings ratePerKmSnapshot dropoffArea pickupLat pickupLng dropoffLat dropoffLng failureReason acceptedAt pickedUpAt createdAt podFileId
+const TASK = `id taskNumber orderNumber orqspaceId orqspaceName status mode codAmount requiresOtp estimatedDistanceKm estimatedEarnings ratePerKmSnapshot dropoffArea pickupLat pickupLng dropoffLat dropoffLng failureReason acceptedAt pickedUpAt createdAt podFileId standby standbySince
   pickupSnapshot { ${ADDRESS} } dropoffSnapshot { ${ADDRESS} }`;
 const CONNECTION = `id orqspaceId orqspaceName status currentRatePerKm inviteMessage invitedAt inviteExpiresAt activatedAt activeTaskCount disconnectRequestStatus disconnectRequestedAt disconnectRequestedByRole disconnectRequestReason agent { userId displayName availability }`;
 

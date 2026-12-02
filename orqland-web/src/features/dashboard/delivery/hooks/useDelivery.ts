@@ -1,6 +1,6 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { deliveryService } from '../services/delivery.service';
 import type { ConnectionStatus, TaskStatus } from '../types/delivery.types';
 import { useFallbackInterval } from '@/features/dashboard/common/realtime/useRealtime';
@@ -67,6 +67,25 @@ export const useDeliveryOperations = (orqspaceId: string | null) =>
 
 export const useDeliveryStatements = (orqspaceId: string | null, period: string) =>
   useQuery({ queryKey: deliveryKeys.statements(orqspaceId ?? '', period), queryFn: () => deliveryService.statements(orqspaceId!, period), ...on(orqspaceId) });
+
+/** "YYYY-MM" for this month and the (count - 1) months before it, newest first. */
+export function recentMonths(count: number, from = new Date()): string[] {
+  return Array.from({ length: count }, (_, i) => new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
+}
+
+/** Statements for the last `months` calendar months (transaction history on the Costs page). */
+export function useStatementHistory(orqspaceId: string | null, months = 6) {
+  const periods = recentMonths(months);
+  const results = useQueries({
+    queries: periods.map((period) => ({ queryKey: deliveryKeys.statements(orqspaceId ?? '', period), queryFn: () => deliveryService.statements(orqspaceId!, period), ...on(orqspaceId) })),
+  });
+  return {
+    periods,
+    isLoading: results.some((r) => r.isLoading),
+    error: results.find((r) => r.error)?.error ?? null,
+    rows: results.flatMap((r) => r.data ?? []).sort((a, b) => b.periodMonth.localeCompare(a.periodMonth) || a.agentName.localeCompare(b.agentName)),
+  };
+}
 
 type Action = keyof Pick<
   typeof deliveryService,

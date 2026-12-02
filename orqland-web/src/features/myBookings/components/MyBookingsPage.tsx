@@ -10,7 +10,7 @@ import { formatAddress, formatMoney } from '@/features/dashboard/common/utils/fo
 import { gqlErrorMessage } from '@/features/dashboard/common/utils/gqlError';
 import { MY_BOOKINGS } from '@/features/dashboard/bookings/graphql/bookings.graphql';
 import { useBookingActions } from '@/features/dashboard/bookings/hooks/useBookings';
-import { SERVICE_TYPE_LABEL, type Booking } from '@/features/dashboard/bookings/types/booking.types';
+import { partyLabel, SERVICE_TYPE_LABEL, type Booking } from '@/features/dashboard/bookings/types/booking.types';
 import { ActionButton, InlineError } from '@/features/dashboard/orders/components/cards/parts';
 import { formatDuration } from '@/features/dashboard/orders/utils/order-display';
 import { MY_RENTALS, useRentalActions, type Rental } from '@/features/dashboard/rentals/rentals.data';
@@ -67,7 +67,7 @@ function MyBooking({ b }: { b: Booking }) {
         <div className="min-w-0">
           <p className="truncate font-medium">{b.title}</p>
           <p className="text-xs text-muted-foreground">
-            {b.orqspaceName} · {SERVICE_TYPE_LABEL[b.serviceType]} · {b.guests} {b.guests === 1 ? 'person' : 'people'}
+            {b.orqspaceName} · {SERVICE_TYPE_LABEL[b.serviceType]} · {partyLabel(b.serviceType, b.guests)}
           </p>
         </div>
         <span className={cn('shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold', b.status === 'COMPLETED' ? 'bg-green-100 text-green-800' : ['CANCELLED', 'REJECTED', 'EXPIRED', 'NO_SHOW'].includes(b.status) ? 'bg-red-50 text-red-700' : 'bg-muted')}>
@@ -79,6 +79,17 @@ function MyBooking({ b }: { b: Booking }) {
         {b.status === 'IN_PROGRESS' && b.remainingMinutes !== null && <span className="text-muted-foreground"> · {b.remainingMinutes} min left</span>}
       </p>
       {b.serviceType === 'AT_CUSTOMER_LOCATION' ? <p className="text-xs text-muted-foreground">At {formatAddress(b.serviceAddress)}</p> : b.serviceAddress && <p className="text-xs text-muted-foreground">At {formatAddress(b.serviceAddress)}</p>}
+      {b.serviceType === 'AT_CUSTOMER_LOCATION' && b.assignedStaffName && !['COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED', 'NO_SHOW'].includes(b.status) && (
+        <p className="mt-2 text-sm">
+          Coming to you: <span className="font-semibold">{b.assignedStaffName}</span>
+          {b.assignedStaffPhone && (
+            <a href={`tel:${b.assignedStaffPhone}`} className="text-muted-foreground">
+              {' '}
+              · {b.assignedStaffPhone}
+            </a>
+          )}
+        </p>
+      )}
       {workspaceProposed && (
         <div className="mt-3 rounded-lg bg-sky-50 p-3 text-sm">
           The provider suggested <span className="font-semibold">{when(b.proposedStart!)}</span>

@@ -4,7 +4,7 @@ import { Bike, Phone } from 'lucide-react';
 import { useState } from 'react';
 import { formatKm, timeAgo } from '@/features/dashboard/common/utils/format';
 import { gqlErrorMessage } from '@/features/dashboard/common/utils/gqlError';
-import { agentBlocker, distanceFromPickup } from '@/features/dashboard/delivery/components/DispatchDialog';
+import { agentBlocker, agentStandbyNote, distanceFromPickup, rankAgent } from '@/features/dashboard/delivery/components/DispatchDialog';
 import { OfferCountdown } from '@/features/dashboard/delivery/components/OfferCountdown';
 import { useDeliveryAction, useDeliveryAgents, useDeliverySettings } from '@/features/dashboard/delivery/hooks/useDelivery';
 import { cn } from '@/lib/utils';
@@ -31,7 +31,7 @@ export function AssignDeliveryPartner({ order, orqspaceId }: { order: Order; orq
   const [staffError, setStaffError] = useState<string | null>(null);
   const noPickup = settings.data && !settings.data.readyForAgentDispatch;
   const sorted = [...(agents.data ?? [])].sort(
-    (a, b) => Number(!!agentBlocker(a)) - Number(!!agentBlocker(b)) || (distanceFromPickup(a, settings.data) ?? 99) - (distanceFromPickup(b, settings.data) ?? 99),
+    (a, b) => rankAgent(a) - rankAgent(b) || (distanceFromPickup(a, settings.data) ?? 99) - (distanceFromPickup(b, settings.data) ?? 99),
   );
   const assignAgent = () =>
     dispatch.mutate({ orderId: order.id, mode: 'AGENT', assignmentType: choice === AUTO ? 'AUTO' : 'MANUAL', agentUserId: choice === AUTO ? undefined : choice });
@@ -78,7 +78,7 @@ export function AssignDeliveryPartner({ order, orqspaceId }: { order: Order; orq
                 const km = distanceFromPickup(c, settings.data);
                 return (
                   <option key={c.id} value={c.agentUserId} disabled={!!blocker}>
-                    {c.agent.displayName} · {blocker ?? (km !== null ? `${km.toFixed(1)} km away` : 'location unknown')}
+                    {c.agent.displayName} · {blocker ?? agentStandbyNote(c) ?? (km !== null ? `${km.toFixed(1)} km away` : 'location unknown')}
                   </option>
                 );
               })}

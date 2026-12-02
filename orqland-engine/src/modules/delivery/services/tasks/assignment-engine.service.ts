@@ -37,15 +37,22 @@ export class AssignmentEngineService {
     private readonly directory: AgentDirectoryService,
   ) {}
 
-  /** Eligible, ranked candidates for a task (excluding agents already offered in the current round). */
-  async candidates(tx: DbTx, task: TaskRow, settings: DeliverySettingsRow, opts: { exclude?: string[]; ignoreRadius?: boolean } = {}) {
+  /**
+   * Eligible, ranked candidates for a task (excluding agents already offered in the current round).
+   *
+   * Multi-workspace rule: an agent on a delivery (for any workspace) or at capacity is not available for automatic
+   * assignment. With `allowStandby` (a workspace choosing the agent by hand) they can still be sent a request — once
+   * accepted it runs together with the current delivery if the routes overlap, otherwise it waits on standby. An agent
+   * holds at most one standby delivery.
+   */
+  async candidates(tx: DbTx, task: TaskRow, settings: DeliverySettingsRow, opts: { exclude?: string[]; ignoreRadius?: boolean; allowStandby?: boolean } = {}) {
     const rows = await tx
       .select({ connection: orqspaceAgentConnections, profile: deliveryAgentProfiles })
       .from(orqspaceAgentConnections)
       .innerJoin(deliveryAgentProfiles, eq(deliveryAgentProfiles.userId, orqspaceAgentConnections.agentUserId))
       .where(and(eq(orqspaceAgentConnections.orqspaceId, task.orqspaceId), eq(orqspaceAgentConnections.status, 'ACTIVE')));
 
-    const loads = await this.directory.activeTaskCounts(rows.map((r) => r.profile.userId), tx);
+    const live = await this.directory.liveTasks(rows.map((r) => r.profile.userId), tx);
     const pickup = toLatLng(task.pickupLat, task.pickupLng);
     const now = Date.now();
     const exclude = new Set(opts.exclude ?? []);
@@ -59,8 +66,14 @@ export class AssignmentEngineService {
       if (connection.disconnectRequestStatus === 'REQUESTED') { rejected.set(profile.userId, 'a disconnection is pending'); continue; }
       if (!assessAgentKyc(profile).valid) { rejected.set(profile.userId, 'verification is not valid'); continue; }
       if (profile.availability === 'OFFLINE') { rejected.set(profile.userId, 'agent is offline'); continue; }
-      const load = loads.get(profile.userId) ?? 0;
-      if (load >= profile.maxConcurrentTasks) { rejected.set(profile.userId, 'agent is at capacity'); continue; }
+      const tasks = live.get(profile.userId) ?? [];
+      const load = tasks.length;
+      const elsewhere = tasks.some((t) => t.orqspaceId !== task.orqspaceId);
+      const busy = load >= profile.maxConcurrentTasks || elsewhere;
+      if (busy) {
+        if (!opts.allowStandby) { rejected.set(profile.userId, elsewhere ? 'agent is on a delivery for another workspace' : 'agent is at capacity'); continue; }
+        if (tasks.some((t) => t.standby)) { rejected.set(profile.userId, 'agent already has a delivery on standby'); continue; }
+      }
 
       const fresh = profile.lastLocationAt && now - profile.lastLocationAt.getTime() < maxPositionAgeMs;
       const position = fresh ? toLatLng(profile.lastLat, profile.lastLng) : null;
@@ -76,6 +89,7 @@ export class AssignmentEngineService {
         distanceToPickupKm: distance,
         activeTasks: load,
         idleSeconds: profile.lastAvailabilityChangeAt ? (now - profile.lastAvailabilityChangeAt.getTime()) / 1000 : 0,
+        standby: busy,
       });
     }
     return { ranked: rankCandidates(settings.assignmentStrategy, eligible), rejected, connected: rows.length };
@@ -100,7 +114,7 @@ export class AssignmentEngineService {
 
   /** Manual assignment: the workspace picks a specific connected agent. */
   async offerTo(tx: DbTx, task: TaskRow, agentUserId: string, settings: DeliverySettingsRow, actor: TaskTransitionActor): Promise<OfferRow> {
-    const { ranked, rejected } = await this.candidates(tx, task, settings, { ignoreRadius: true });
+    const { ranked, rejected } = await this.candidates(tx, task, settings, { ignoreRadius: true, allowStandby: true });
     const candidate = ranked.find((c) => c.agentUserId === agentUserId);
     if (!candidate) {
       const why = rejected.get(agentUserId);

@@ -41,6 +41,23 @@ export class UpsertServiceOfferingInput {
   @Field({ nullable: true }) @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
+/** "Create new service": a SERVICE listing and how it is booked, in one step. */
+@InputType()
+export class CreateServiceInput {
+  @Field(() => ID) @IsUUID() orqspaceId: string;
+  @Field() @IsString() @MinLength(2) @MaxLength(255) title: string;
+  @Field({ nullable: true }) @IsOptional() @IsString() @MaxLength(2000) description?: string;
+  /** Price customers pay (per person or per booking, see priceUnit). */
+  @Field() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(10_000_000) price: number;
+  @Field(() => ServiceTypeGql) @IsIn(Object.keys(ServiceTypeGql)) serviceType: ServiceType;
+  @Field(() => Int, { nullable: true }) @IsOptional() @IsInt() @Min(5) @Max(1440) durationMinutes?: number;
+  @Field({ nullable: true }) @IsOptional() @IsBoolean() allowSlotBooking?: boolean;
+  @Field({ nullable: true }) @IsOptional() @IsBoolean() allowRequests?: boolean;
+  @Field(() => Int, { nullable: true }) @IsOptional() @IsInt() @Min(1) @Max(500) maxGuests?: number;
+  @Field({ nullable: true }) @IsOptional() @IsIn(['PER_PERSON', 'PER_BOOKING']) priceUnit?: PriceUnit;
+  @Field({ nullable: true }) @IsOptional() @IsNumber() @Min(0) @Max(500) serviceRadiusKm?: number;
+}
+
 @InputType()
 export class CreateServiceSlotsInput {
   @Field(() => ID) @IsUUID() listingId: string;
@@ -162,3 +179,11 @@ export class SessionReasonInput {
 }
 
 export type { BookingMode };
+
+/** At the customer's location: who goes to the customer (name and phone only). */
+@InputType()
+export class AssignBookingStaffInput {
+  @Field(() => ID) @IsUUID() bookingId: string;
+  @Field() @IsString() @MinLength(2) @MaxLength(150) name: string;
+  @Field() @Matches(/^[+\d][\d\s-]{6,18}$/, { message: 'Enter a valid phone number' }) phone: string;
+}

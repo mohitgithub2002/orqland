@@ -1,6 +1,6 @@
 import { gql } from 'graphql-request';
 
-const AGENT = `userId orqUserId displayName avatar phone agentStatus availability vehicleCategory vehicleNumberMasked kycValid activeTaskCount maxConcurrentTasks atCapacity lastLat lastLng lastLocationAt`;
+const AGENT = `userId orqUserId displayName avatar phone agentStatus availability vehicleCategory vehicleNumberMasked kycValid activeTaskCount onDelivery maxConcurrentTasks atCapacity lastLat lastLng lastLocationAt`;
 const ADDRESS = `recipientName recipientPhone doorNo street landmark city state pincode latitude longitude`;
 const OFFER = `id taskId agentUserId agentName assignmentType status ratePerKmOffered distanceToPickupKm offeredAt expiresAt declineReason`;
 const CONNECTION = `id orqspaceId orqspaceName agentUserId status currentRatePerKm inviteMessage invitedAt inviteExpiresAt activatedAt disconnectedAt disconnectReason disconnectRequestStatus disconnectRequestedAt disconnectRequestedByRole disconnectRequestReason activeTaskCount agent { ${AGENT} }`;
@@ -9,7 +9,7 @@ const TASK = `
   agentUserId ratePerKmSnapshot selfStaffName selfStaffPhone dropoffArea pickupLat pickupLng dropoffLat dropoffLng
   estimatedDistanceKm measuredDistanceKm estimatedEarnings codAmount requiresOtp podType podRecipientName podFileId
   acceptedAt pickedUpAt deliveredAt failureReason cancellationReason attemptNo createdAt updatedAt
-  estimatedDurationMinutes routeSource recalledAt recallReason returnedAt
+  estimatedDurationMinutes routeSource recalledAt recallReason returnedAt standby standbySince
   agent { ${AGENT} }
   pickupSnapshot { ${ADDRESS} }
   dropoffSnapshot { ${ADDRESS} }

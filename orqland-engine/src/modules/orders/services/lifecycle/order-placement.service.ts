@@ -66,7 +66,9 @@ export class OrderPlacementService {
     const scheduledFor = input.scheduledFor ? new Date(input.scheduledFor) : null;
     if (scheduledFor) {
       const minutesAhead = (scheduledFor.getTime() - Date.now()) / 60_000;
-      if (minutesAhead < 30) throw new BadRequestException('Choose a time at least 30 minutes from now, or order for as soon as possible');
+      if (minutesAhead < ordersConfig.minScheduleLeadMinutes) {
+        throw new BadRequestException(`Choose a time at least ${ordersConfig.minScheduleLeadMinutes} minutes from now, or order for as soon as possible`);
+      }
       if (minutesAhead > ordersConfig.maxScheduleDays * 24 * 60) throw new BadRequestException(`Orders can be scheduled up to ${ordersConfig.maxScheduleDays} days ahead`);
     }
 

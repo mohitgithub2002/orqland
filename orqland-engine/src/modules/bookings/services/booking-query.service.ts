@@ -11,6 +11,7 @@ import type { OrqspaceBookingsFilterInput } from '../dto/inputs/booking.inputs';
 import type { BookingEventType, BookingSummaryType, ServiceBookingPageType, ServiceBookingType } from '../dto/types/booking.type';
 import { BOOKING_QUEUES, bookingQueueCondition, type BookingQueue } from '../helpers/booking-queues';
 import { BOOKING_STATUS_TITLE, CONSULTING_LABELS, nextServiceStep, SESSION_TYPES, STEP_ACTION_LABEL } from '../helpers/booking-flows';
+import { preparationOpensAt } from '../helpers/booking-availability';
 import type { BookingRow } from './booking-lifecycle.service';
 
 type Viewer = 'WORKSPACE' | 'CUSTOMER';
@@ -133,9 +134,12 @@ export class BookingQueryService {
       const next = SESSION_TYPES.includes(b.serviceType) ? null : nextServiceStep(b.serviceType, b.status);
       const nextLabel = next ? ((b.serviceType === 'CONSULTING' ? CONSULTING_LABELS[next] : undefined) ?? STEP_ACTION_LABEL[next] ?? null) : null;
       const session = b.sessionId ? sessionById.get(b.sessionId) : undefined;
+      const prepOpens = next === 'PREPARING' ? preparationOpensAt(startsAt, bookingsConfig.leadMinutes) : null;
       return {
         ...b,
-        statusTitle: BOOKING_STATUS_TITLE[b.status],
+        statusTitle: b.status === 'READY' && b.customerArrivedAt ? 'Customer arrived' : BOOKING_STATUS_TITLE[b.status],
+        navigationUrl: viewer === 'WORKSPACE' && b.serviceType === 'AT_CUSTOMER_LOCATION' ? navigationUrl(b.serviceAddress) : null,
+        nextStepOpensAt: viewer === 'WORKSPACE' && prepOpens && prepOpens > now ? prepOpens : null,
         startsAt,
         endsAt,
         remainingMinutes,
@@ -168,7 +172,9 @@ export function actionsFor(b: BookingRow, viewer: Viewer, now = new Date()): str
   if (viewer === 'WORKSPACE' && ['PENDING', 'TIME_PROPOSED', 'CONFIRMED', 'PREPARING', 'READY', 'TRAVELLING'].includes(b.status)) actions.push('CANCEL');
   const start = b.scheduledStart ?? b.requestedStart;
   if (viewer === 'WORKSPACE' && ['CONFIRMED', 'READY', 'ARRIVED'].includes(b.status) && now.getTime() >= start.getTime() + bookingsConfig.noShowGraceMinutes * 60_000) actions.push('NO_SHOW');
-  if (['AT_PROVIDER_LOCATION', 'DINE_IN', 'CONSULTING'].includes(b.serviceType) && ['CONFIRMED', 'PREPARING', 'READY'].includes(b.status) && !b.customerArrivedAt) actions.push('ARRIVED');
+  // "Customer arrived" comes from the customer ("I'm here") and reaches the workspace as a notification / popup.
+  if (viewer === 'CUSTOMER' && ['AT_PROVIDER_LOCATION', 'DINE_IN', 'CONSULTING'].includes(b.serviceType) && ['CONFIRMED', 'PREPARING', 'READY'].includes(b.status) && !b.customerArrivedAt) actions.push('ARRIVED');
+  if (viewer === 'WORKSPACE' && b.serviceType === 'AT_CUSTOMER_LOCATION' && ['PENDING', 'TIME_PROPOSED', 'CONFIRMED', 'PREPARING', 'TRAVELLING', 'ARRIVED'].includes(b.status)) actions.push('ASSIGN_STAFF');
   if (viewer === 'WORKSPACE' && b.paymentStatus === 'PENDING' && ['IN_PROGRESS', 'COMPLETED'].includes(b.status)) actions.push('MARK_PAID');
   return actions;
 }
@@ -182,4 +188,14 @@ function orderFor(queue: BookingQueue | undefined) {
     return [asc(rank), asc(start)];
   }
   return [asc(start)];
+}
+
+/** Google Maps directions to the service address (coordinates when known, else the written address). */
+export function navigationUrl(a: BookingRow['serviceAddress']): string | null {
+  if (!a) return null;
+  if (a.latitude !== null && a.latitude !== undefined && a.longitude !== null && a.longitude !== undefined) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${a.latitude},${a.longitude}`;
+  }
+  const text = [a.doorNo, a.street, a.landmark, a.city, a.pincode].filter(Boolean).join(', ');
+  return text ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(text)}` : null;
 }

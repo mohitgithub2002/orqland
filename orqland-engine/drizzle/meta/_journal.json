@@ -43,6 +43,13 @@
       "when": 1795893059084,
       "tag": "0005_service_bookings_sessions_rentals",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796212472052,
+      "tag": "0006_multi_workspace_standby_booking_staff",
+      "breakpoints": true
     }
   ]
 }

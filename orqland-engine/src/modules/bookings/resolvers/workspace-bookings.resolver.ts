@@ -3,9 +3,11 @@ import { Args, ID, Mutation, Parent, Query, ResolveField, Resolver } from '@nest
 import { CurrentUser, type AuthUser } from '@/core/decorators/current-user.decorator';
 import { GqlAuthGuard } from '@/core/guards/gql-auth.guard';
 import {
+  AssignBookingStaffInput,
   BookingActionInput,
   BookingReasonInput,
   CompleteBookingInput,
+  CreateServiceInput,
   CreateServiceSlotsInput,
   OrqspaceBookingsFilterInput,
   ProposeBookingTimeInput,
@@ -31,6 +33,12 @@ export class WorkspaceBookingsResolver {
   @Query(() => [ServiceOfferingType])
   orqspaceServiceOfferings(@CurrentUser() user: AuthUser, @Args('orqspaceId', { type: () => ID }) orqspaceId: string) {
     return this.offerings.listForWorkspace(user, orqspaceId);
+  }
+
+  /** "Create new service" from the Bookings page. */
+  @Mutation(() => ServiceOfferingType)
+  createService(@CurrentUser() user: AuthUser, @Args('input') input: CreateServiceInput) {
+    return this.offerings.create(user, input);
   }
 
   @Mutation(() => ServiceOfferingType)
@@ -88,6 +96,12 @@ export class WorkspaceBookingsResolver {
   @Mutation(() => ServiceBookingType)
   respondToCustomerProposal(@CurrentUser() user: AuthUser, @Args('input') input: RespondToProposalInput) {
     return this.bookings.respond(user, input, 'WORKSPACE');
+  }
+
+  /** At the customer's location: name and phone of the person going to the customer. */
+  @Mutation(() => ServiceBookingType)
+  assignBookingStaff(@CurrentUser() user: AuthUser, @Args('input') input: AssignBookingStaffInput) {
+    return this.bookings.assignStaff(user, input);
   }
 
   @Mutation(() => ServiceBookingType)

@@ -10,8 +10,8 @@ const num = (name: string, fallback: number) => {
 export const bookingsConfig = {
   /** Confirmed bookings move from Upcoming to Today this many minutes before they start. */
   leadMinutes: num('BOOKING_LEAD_MINUTES', 60),
-  /** Bookings must be requested at least this far ahead. */
-  minNoticeMinutes: num('BOOKING_MIN_NOTICE_MINUTES', 30),
+  /** Bookings must be requested at least this far ahead (1 hour before the service time). */
+  minNoticeMinutes: num('BOOKING_MIN_NOTICE_MINUTES', 60),
   maxAdvanceDays: num('BOOKING_MAX_ADVANCE_DAYS', 90),
   /** Rounds of date/time proposals before the booking must be accepted, rejected or cancelled. */
   maxProposals: num('BOOKING_MAX_PROPOSALS', 6),

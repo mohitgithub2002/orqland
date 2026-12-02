@@ -38,12 +38,23 @@ type Values = z.infer<typeof schema>;
 
 /** Why an agent cannot take a new delivery right now (mirrors the engine's eligibility rules). */
 export function agentBlocker(c: AgentConnection): string | null {
-  if (c.disconnectRequestStatus === 'REQUESTED') return 'Disconnection pending';
+  if (c.disconnectRequestStatus === 'REQUESTED') return 'Removal pending';
   if (!c.agent.kycValid) return 'Verification not valid';
   if (c.agent.availability === 'OFFLINE') return 'Offline';
-  if (c.agent.atCapacity || c.agent.availability === 'BUSY') return `At capacity · ${c.agent.activeTaskCount} active deliver${c.agent.activeTaskCount === 1 ? 'y' : 'ies'}`;
   return null;
 }
+
+/**
+ * Multi-workspace rule: an agent on a delivery (for any workspace) is not available, but you can still send them a
+ * request. Once accepted it runs with their current delivery if the routes overlap, otherwise it waits on standby.
+ */
+export function agentStandbyNote(c: AgentConnection): string | null {
+  if (!c.agent.onDelivery && !c.agent.atCapacity && c.agent.availability !== 'BUSY') return null;
+  return 'On a delivery · request goes on standby';
+}
+
+/** Free agents first, then agents on a delivery (request goes on standby), then agents who cannot take work. */
+export const rankAgent = (c: AgentConnection) => (agentBlocker(c) ? 2 : agentStandbyNote(c) ? 1 : 0);
 
 export function distanceFromPickup(c: AgentConnection, s: DeliverySettings | undefined): number | null {
   if (!s?.pickupLat || !s.pickupLng || c.agent.lastLat === null || c.agent.lastLng === null) return null;
@@ -97,7 +108,7 @@ export function DispatchDialog({
     }
   };
 
-  const sorted = [...(agents.data ?? [])].sort((a, b) => Number(!!agentBlocker(a)) - Number(!!agentBlocker(b)) || (distanceFromPickup(a, settings.data) ?? 99) - (distanceFromPickup(b, settings.data) ?? 99));
+  const sorted = [...(agents.data ?? [])].sort((a, b) => rankAgent(a) - rankAgent(b) || (distanceFromPickup(a, settings.data) ?? 99) - (distanceFromPickup(b, settings.data) ?? 99));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -166,7 +177,7 @@ export function DispatchDialog({
                             </span>
                           </span>
                           <span className="tabular text-right text-[12px]">
-                            {blocker ?? (km !== null ? `${km.toFixed(1)} km` : 'No location')}
+                            {blocker ?? agentStandbyNote(c) ?? (km !== null ? `${km.toFixed(1)} km` : 'No location')}
                             <span className="block text-[11px] text-muted-foreground">{c.agent.activeTaskCount} active</span>
                           </span>
                         </label>

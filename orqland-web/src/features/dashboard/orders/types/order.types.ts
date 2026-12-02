@@ -124,6 +124,7 @@ export interface OrderDeliverySummary {
   recalledAt: string | null;
   recallReason: string | null;
   returnedAt: string | null;
+  standby: boolean;
   attemptNo: number;
   agent: OrderDeliveryAgent | null;
   currentOffer: { id: string; agentUserId: string; agentName: string | null; expiresAt: string } | null;

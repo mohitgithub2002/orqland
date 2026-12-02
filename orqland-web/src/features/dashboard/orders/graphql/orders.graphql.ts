@@ -4,7 +4,7 @@ const ADDRESS = `recipientName recipientPhone doorNo street landmark city state 
 const AGENT = `userId orqUserId displayName avatar phone availability vehicleNumberMasked lastLat lastLng lastLocationAt`;
 const DELIVERY = `
   id taskNumber status mode needsAttention attentionReason codAmount requiresOtp selfStaffName selfStaffPhone
-  estimatedDistanceKm estimatedDurationMinutes pickupLat pickupLng dropoffLat dropoffLng acceptedAt pickedUpAt createdAt recalledAt recallReason returnedAt attemptNo
+  estimatedDistanceKm estimatedDurationMinutes pickupLat pickupLng dropoffLat dropoffLng acceptedAt pickedUpAt createdAt recalledAt recallReason returnedAt standby attemptNo
   agent { ${AGENT} }
   currentOffer { id agentUserId agentName expiresAt }
 `;

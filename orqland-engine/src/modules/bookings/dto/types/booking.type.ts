@@ -75,6 +75,12 @@ export class ServiceBookingType {
   @Field(() => AddressSnapshotType, { nullable: true }) serviceAddress: AddressSnapshotType | null;
   @Field(() => String, { nullable: true }) distanceKm: string | null;
   @Field(() => Int, { nullable: true }) travelMinutes: number | null;
+  /** At the customer's location: the person sent to the customer (no GPS tracking). */
+  @Field(() => String, { nullable: true }) assignedStaffName: string | null;
+  @Field(() => String, { nullable: true }) assignedStaffPhone: string | null;
+  @Field(() => Date, { nullable: true }) staffAssignedAt: Date | null;
+  /** Directions to the customer's address — the link the workspace copies / shares with the assigned person. */
+  @Field(() => String, { nullable: true }) navigationUrl: string | null;
   @Field(() => String, { nullable: true }) customerNote: string | null;
   @Field() requestedStart: Date;
   @Field() requestedEnd: Date;
@@ -118,6 +124,8 @@ export class ServiceBookingType {
   /** The next service step the workspace can take, e.g. PREPARING / TRAVELLING / IN_PROGRESS. */
   @Field(() => ServiceBookingStatusGql, { nullable: true }) nextStep: ServiceBookingStatus | null;
   @Field(() => String, { nullable: true }) nextStepLabel: string | null;
+  /** Set while the next step cannot be taken yet, e.g. "Start preparation" opens one hour before the booking. */
+  @Field(() => Date, { nullable: true }) nextStepOpensAt: Date | null;
   /** Actions open to the viewer (ACCEPT, REJECT, PROPOSE, ACCEPT_PROPOSAL, DECLINE_PROPOSAL, CANCEL, NO_SHOW, ARRIVED). */
   @Field(() => [String]) actions: string[];
   /** Online sessions: the meeting link once it has been sent. */
@@ -183,4 +191,11 @@ export class ServiceSessionType {
   /** Next lifecycle actions for the workspace: PUBLISH, START_PREPARATION, SEND_REMINDERS, ADD_MEETING_LINK, START, COMPLETE, CANCEL. */
   @Field(() => [String]) actions: string[];
   @Field(() => Int, { nullable: true }) remainingMinutes: number | null;
+}
+
+/** A time that is already booked for a one-at-a-time service (shown as unavailable; no customer details). */
+@ObjectType('ServiceBusyTime')
+export class ServiceBusyTimeType {
+  @Field() start: Date;
+  @Field() end: Date;
 }

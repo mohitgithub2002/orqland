@@ -23,7 +23,20 @@ const lastMonths = (n: number) =>
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   });
 
-/** Screen 4 — Earnings & analytics: amounts by state, km travelled vs billable, trends, statements, disputes. */
+/** Plain-language buckets for an earning's status (non-technical users). */
+const BUCKETS = [
+  { key: 'waiting', label: 'Waiting for approval', statuses: ['ESTIMATED', 'PENDING_APPROVAL', 'UNDER_REVIEW'], tone: 'warning' },
+  { key: 'approved', label: 'Approved, to be paid', statuses: ['APPROVED'], tone: 'active' },
+  { key: 'paid', label: 'Paid to you', statuses: ['PAID'], tone: 'good' },
+] as const;
+
+type Line = { orqspaceId: string; status: string; finalAmount: string };
+const sumBucket = (lines: Line[], statuses: readonly string[]) => lines.filter((l) => statuses.includes(l.status)).reduce((n, l) => n + Number(l.finalAmount), 0);
+
+/**
+ * Screen 4 — Earnings: the month's total at the top, then one simple card per workspace (what it owes, what it paid),
+ * then the details — km travelled vs billable, trends, each delivery, statements and disputes.
+ */
 export function EarningsView({ home }: RunViewProps) {
   const months = lastMonths(6);
   const [period, setPeriod] = useState(currentMonth());
@@ -35,7 +48,6 @@ export function EarningsView({ home }: RunViewProps) {
   const s = data.data?.myDeliveryStatement;
   const perf = data.data?.myDeliveryPerformance;
   const trend = data.data?.myDeliveryEarningsTrend ?? [];
-  const byStatus = (s?.lines ?? []).reduce<Record<string, number>>((acc, l) => ({ ...acc, [l.status]: (acc[l.status] ?? 0) + Number(l.finalAmount) }), {});
   const prev = trend.length >= 2 ? trend[trend.length - 2] : null;
   const curr = trend.find((t) => t.periodMonth.startsWith(period));
   const delta = prev && curr && period === currentMonth() ? Number(curr.amount) - Number(prev.amount) : null;
@@ -63,27 +75,64 @@ export function EarningsView({ home }: RunViewProps) {
       ) : (
         <>
           <RunCard>
-            <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-muted-foreground">
-              {formatDate(s.periodStart)} – {formatDate(s.periodEnd)} · {s.status === 'FINAL' ? 'final statement' : s.isClosed ? 'closing' : 'in progress'}
+            <p className="text-[12px] font-medium text-muted-foreground">
+              Total earnings · {period === currentMonth() ? 'this month' : formatPeriod(period)}
             </p>
-            <p className="tabular mt-1 text-[34px] font-semibold leading-none tracking-tight">{formatMoney(s.grandTotal)}</p>
-            <p className="mt-1 text-[12.5px] text-muted-foreground">
-              {deliveriesLabel(s.totals.deliveries)} · {Number(s.totals.billableKm).toFixed(1)} billable km
+            <p className="tabular mt-1 text-[36px] font-semibold leading-none tracking-tight">{formatMoney(s.grandTotal)}</p>
+            <p className="mt-1.5 text-[13px] text-muted-foreground">
+              {deliveriesLabel(s.totals.deliveries)} · {Number(s.totals.billableKm).toFixed(1)} km
+              {s.byWorkspace.length > 1 && ` · ${s.byWorkspace.length} workspaces`}
               {delta !== null && ` · ${delta >= 0 ? '+' : '−'}${formatMoney(Math.abs(delta))} vs last month`}
             </p>
-            <ul className="mt-4 space-y-2 border-t border-border pt-3 text-[13px]">
-              {(['PENDING_APPROVAL', 'UNDER_REVIEW', 'APPROVED', 'PAID'] as const).map((k) => {
-                const m = metaOf(EARNING_STATUS, k);
-                return (
-                  <li key={k} className="flex items-center justify-between gap-2">
-                    <StatusDot tone={m.tone} label={k === 'PENDING_APPROVAL' ? 'Estimated / pending' : m.label} />
-                    <span className="tabular font-medium">{formatMoney((byStatus[k] ?? 0) + (k === 'PENDING_APPROVAL' ? (byStatus.ESTIMATED ?? 0) : 0))}</span>
-                  </li>
-                );
-              })}
+            <ul className="mt-4 space-y-2 border-t border-border pt-3 text-[13.5px]">
+              {BUCKETS.map((b) => (
+                <li key={b.key} className="flex items-center justify-between gap-2">
+                  <StatusDot tone={b.tone} label={b.label} />
+                  <span className="tabular font-medium">{formatMoney(sumBucket(s.lines, b.statuses))}</span>
+                </li>
+              ))}
             </ul>
-            <p className="mt-3 text-[11.5px] text-muted-foreground">Estimated amounts can change when the workspace approves the distance. A per-km rate doesn’t guarantee payout timing.</p>
+            <p className="mt-3 text-[11.5px] text-muted-foreground">
+              {formatDate(s.periodStart)} – {formatDate(s.periodEnd)} · {s.status === 'FINAL' ? 'final statement' : s.isClosed ? 'closing' : 'month in progress'}. Amounts waiting for approval can change when the workspace checks the distance.
+            </p>
           </RunCard>
+
+          {s.byWorkspace.length > 0 && (
+            <section aria-label="Earnings by workspace" className="space-y-2">
+              <p className="px-1 text-[11px] font-medium uppercase tracking-[0.1em] text-muted-foreground">By workspace</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {s.byWorkspace.map((w) => {
+                  const lines = s.lines.filter((l) => l.orqspaceId === w.orqspaceId);
+                  const rates = [...new Set(lines.map((l) => Number(l.ratePerKm)))];
+                  const st = monthStatements.find((x) => x.orqspaceId === w.orqspaceId);
+                  const paid = st ? Number(st.paidAmount) : sumBucket(lines, ['PAID']);
+                  const toBePaid = st ? Number(st.outstandingAmount) : Math.max(Number(w.amount) - paid, 0);
+                  return (
+                    <RunCard key={w.orqspaceId} className="space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="min-w-0 truncate text-[15px] font-semibold">{w.orqspaceName}</p>
+                        <p className="tabular shrink-0 text-[20px] font-semibold leading-none">{formatMoney(w.amount)}</p>
+                      </div>
+                      <p className="text-[12.5px] text-muted-foreground">
+                        {deliveriesLabel(w.deliveries)} · {Number(w.billableKm).toFixed(1)} km
+                        {rates.length === 1 ? ` · ${formatMoney(rates[0])} per km` : ''}
+                      </p>
+                      <dl className="grid grid-cols-2 gap-2 border-t border-border pt-3 text-[13px]">
+                        <div>
+                          <dt className="text-[11.5px] text-muted-foreground">Paid</dt>
+                          <dd className="tabular font-medium">{formatMoney(paid)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11.5px] text-muted-foreground">Still to be paid</dt>
+                          <dd className={cn('tabular font-medium', toBePaid > 0 && 'text-amber-700')}>{formatMoney(toBePaid)}</dd>
+                        </div>
+                      </dl>
+                    </RunCard>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {period === currentMonth() && (
             <RunCard>
@@ -137,28 +186,6 @@ export function EarningsView({ home }: RunViewProps) {
               data={trend.map((t) => ({ key: t.periodMonth, label: formatPeriod(t.periodMonth), tick: formatPeriod(t.periodMonth).split(' ')[0], values: { amount: Number(t.amount) } }))}
             />
           </RunCard>
-
-          {s.byWorkspace.length > 0 && (
-            <RunCard className="p-0">
-              <p className="px-4 pt-3 text-[11px] font-medium uppercase tracking-[0.1em] text-muted-foreground">By workspace</p>
-              <ul className="divide-y divide-border">
-                {s.byWorkspace.map((w) => {
-                  const rate = s.lines.find((l) => l.orqspaceId === w.orqspaceId)?.ratePerKm;
-                  return (
-                    <li key={w.orqspaceId} className="flex items-center justify-between gap-3 px-4 py-3 text-[13px]">
-                      <span>
-                        <span className="block font-medium">{w.orqspaceName}</span>
-                        <span className="text-[12px] text-muted-foreground">
-                          {deliveriesLabel(w.deliveries)} · {Number(w.billableKm).toFixed(1)} km{rate ? ` · ${formatMoney(rate)}/km` : ''}
-                        </span>
-                      </span>
-                      <span className="tabular font-semibold">{formatMoney(w.amount)}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </RunCard>
-          )}
 
           <RunCard className="p-0">
             <p className="px-4 pt-3 text-[11px] font-medium uppercase tracking-[0.1em] text-muted-foreground">Delivery earnings</p>

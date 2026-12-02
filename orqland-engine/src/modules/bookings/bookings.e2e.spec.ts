@@ -8,7 +8,7 @@ import { BookingJobs } from './jobs/booking-jobs';
 import { appGet, gql, gqlError, SEED, sqlQuery, startE2eApp, stopE2eApp } from '../orders/testing/e2e-harness';
 
 const B = `id bookingNumber status statusTitle mode serviceType guests totalAmount paymentStatus scheduledStart scheduledEnd requestedStart requestedEnd proposedStart proposedByRole
-  proposalStatus distanceKm travelMinutes customerArrivedAt remainingMinutes progress delayMinutes supportWindowEndsAt nextStep nextStepLabel actions rejectionReason cancellationReason meetingLink`;
+  proposalStatus distanceKm travelMinutes customerArrivedAt remainingMinutes progress delayMinutes supportWindowEndsAt nextStep nextStepLabel nextStepOpensAt actions rejectionReason cancellationReason meetingLink navigationUrl`;
 const act = async (user: string, name: string, type: string, input: Record<string, unknown>, fields = B) => (await gql(user, `mutation($i: ${type}!) { ${name}(input: $i) { ${fields} } }`, { i: input }))[name];
 const ws = (name: string, input: Record<string, unknown>, type = 'BookingActionInput') => act(SEED.owner, name, type, input);
 const booking = async (id: string) => (await gql(SEED.owner, `query($id: ID!) { orqspaceBooking(bookingId: $id) { ${B} events { toStatus actorRole } } }`, { id })).orqspaceBooking;
@@ -52,6 +52,14 @@ describe('Service set-up', () => {
     }
     expect((await gql(SEED.customer, `query { bookableServices(orqspaceId: "${SEED.orqspace}") { listingId } }`)).bookableServices).toHaveLength(6);
   });
+
+  it('"New service" creates the listing and how it is booked in one step (dine-in defaults to several seats)', async () => {
+    const input = { orqspaceId: SEED.orqspace, title: 'Chef’s table', price: 1200, serviceType: 'DINE_IN', durationMinutes: 120 };
+    expect(await gqlError(SEED.customer, `mutation($i: CreateServiceInput!) { createService(input: $i) { listingId } }`, { i: input })).toMatch(/do not manage/);
+    const o = await act(SEED.owner, 'createService', 'CreateServiceInput', input, 'title price serviceType durationMinutes maxGuests allowSlotBooking allowRequests isActive configured');
+    expect(o).toEqual({ title: 'Chef’s table', price: '1200.00', serviceType: 'DINE_IN', durationMinutes: 120, maxGuests: 10, allowSlotBooking: true, allowRequests: false, isActive: true, configured: true });
+    expect((await gql(SEED.customer, `query { bookableServices(orqspaceId: "${SEED.orqspace}") { title } }`)).bookableServices.map((s: { title: string }) => s.title)).toContain('Chef’s table');
+  });
 });
 
 describe('1A · At your location — predefined slot booking', () => {
@@ -72,18 +80,30 @@ describe('1A · At your location — predefined slot booking', () => {
     expect(await gqlError(SEED.customer, `mutation($i: BookServiceInput!) { bookService(input: $i) { id } }`, { i: { idempotencyKey: 'bkg-slot-0002', paymentMethod: 'COD', guests: 1, listingId: SEED.listingHair, slotId: slots[0].id } })).toMatch(
       /just been taken/,
     );
-    expect(await queue('REQUESTS')).toContain(first.id);
+    // A day away: Upcoming (answer it from there); it reaches New only within the hour.
+    expect(await queue('UPCOMING')).toContain(first.id);
+    expect(await queue('REQUESTS')).not.toContain(first.id);
     expect(await types(SEED.owner)).toContain('BOOKING_UPDATE');
     id = first.id;
   });
 
   it('accepts, then prepare → ready → customer arrived → service in progress → completed (paid)', async () => {
-    expect(await ws('acceptBooking', { bookingId: id })).toMatchObject({ status: 'CONFIRMED', statusTitle: 'Upcoming', nextStep: 'PREPARING', nextStepLabel: 'Start preparation' });
+    const accepted = await ws('acceptBooking', { bookingId: id });
+    expect(accepted).toMatchObject({ status: 'CONFIRMED', statusTitle: 'Upcoming', nextStep: 'PREPARING', nextStepLabel: 'Start preparation' });
+    expect(accepted.actions).not.toContain('ARRIVED'); // "Customer arrived" is a notification for the workspace, not a button
     expect(await queue('UPCOMING')).toContain(id);
+    expect(await queue('TODAY')).not.toContain(id);
     expect(await gqlError(SEED.owner, `mutation($i: BookingActionInput!) { startBookingService(input: $i) { id } }`, { i: { bookingId: id } })).toMatch(/cannot move to in progress/);
+    // Preparation opens one hour before the booking.
+    expect(await gqlError(SEED.owner, `mutation($i: StartBookingPreparationInput!) { startBookingPreparation(input: $i) { id } }`, { i: { bookingId: id } })).toMatch(/from 60 minutes before/);
+    await sqlQuery(`update service_bookings set scheduled_start = now() + interval '50 minutes', scheduled_end = now() + interval '110 minutes' where id = $1`, [id]);
+    // Within the hour: out of Upcoming, into Processing.
+    expect(await queue('UPCOMING')).not.toContain(id);
+    expect(await queue('TODAY')).toContain(id);
     expect(await act(SEED.owner, 'startBookingPreparation', 'StartBookingPreparationInput', { bookingId: id, preparationMinutes: 10 })).toMatchObject({ status: 'PREPARING', statusTitle: 'Getting ready', nextStep: 'READY' });
     expect(await ws('markBookingReady', { bookingId: id })).toMatchObject({ status: 'READY', statusTitle: 'Waiting for customer' });
     expect((await act(SEED.customer, 'markArrivedForBooking', 'BookingActionInput', { bookingId: id })).customerArrivedAt).not.toBeNull();
+    expect((await booking(id)).statusTitle).toBe('Customer arrived');
     expect(await types(SEED.owner)).toContain('BOOKING_UPDATE');
     const started = await ws('startBookingService', { bookingId: id });
     expect(started).toMatchObject({ status: 'IN_PROGRESS', statusTitle: 'Service in-progress', remainingMinutes: 60 });
@@ -128,10 +148,17 @@ describe('2B · At the customer’s location — instant request with date & tim
     expect(new Date(confirmed.scheduledEnd).getTime() - new Date(confirmed.scheduledStart).getTime()).toBe(30 * 60_000);
   });
 
-  it('runs prepare → travel → arrived → service → completed', async () => {
+  it('assigns a person, then prepare → travel → arrived (no GPS check) → service → completed', async () => {
     // Travel only after preparation has started.
     expect(await gqlError(SEED.owner, `mutation($i: BookingActionInput!) { startBookingTravel(input: $i) { id } }`, { i: { bookingId: id } })).toMatch(/cannot move to travelling/);
+    await sqlQuery(`update service_bookings set scheduled_start = now() + interval '30 minutes', scheduled_end = now() + interval '60 minutes' where id = $1`, [id]);
     await act(SEED.owner, 'startBookingPreparation', 'StartBookingPreparationInput', { bookingId: id });
+    expect(await gqlError(SEED.owner, `mutation($i: BookingActionInput!) { startBookingTravel(input: $i) { id } }`, { i: { bookingId: id } })).toMatch(/Assign the person/);
+    const before = await booking(id);
+    expect(before.actions).toContain('ASSIGN_STAFF');
+    expect(before.navigationUrl).toMatch(/^https:\/\/www\.google\.com\/maps\/dir\//);
+    const assigned = await act(SEED.owner, 'assignBookingStaff', 'AssignBookingStaffInput', { bookingId: id, name: 'Suresh', phone: '+919811112222' }, 'assignedStaffName assignedStaffPhone');
+    expect(assigned).toEqual({ assignedStaffName: 'Suresh', assignedStaffPhone: '+919811112222' });
     expect(await ws('startBookingTravel', { bookingId: id })).toMatchObject({ status: 'TRAVELLING', statusTitle: 'On the way', nextStepLabel: 'Arrived at customer location' });
     expect(await ws('markArrivedAtCustomer', { bookingId: id })).toMatchObject({ status: 'ARRIVED', nextStep: 'IN_PROGRESS' });
     await ws('startBookingService', { bookingId: id });
@@ -161,6 +188,13 @@ describe('Customer reschedule requests (workspace accepts / declines)', () => {
     // Consulting goes straight to the consultation (no preparation step).
     expect(await gqlError(SEED.owner, `mutation($i: StartBookingPreparationInput!) { startBookingPreparation(input: $i) { id } }`, { i: { bookingId: b.id } })).toMatch(/cannot move to preparing/);
     expect((await booking(b.id)).nextStepLabel).toBe('Start consultation');
+
+    // The confirmed time is shown as unavailable and cannot be requested by someone else.
+    const busy = (await gql(SEED.customer, `query($l: ID!, $f: DateTime!, $t: DateTime!) { serviceBusyTimes(listingId: $l, from: $f, to: $t) { start end } }`, { l: SEED.listingConsult, f: at(44).toISOString(), t: at(46).toISOString() })).serviceBusyTimes;
+    expect(busy).toEqual([{ start: at(45, 0).toISOString(), end: new Date(at(45, 0).getTime() + 30 * 60_000).toISOString() }]);
+    expect(await gqlError(SEED.customer, `mutation($i: BookServiceInput!) { bookService(input: $i) { id } }`, { i: { idempotencyKey: 'bkg-consult-clash', paymentMethod: 'COD', guests: 1, listingId: SEED.listingConsult, requestedStart: at(45, 15).toISOString() } })).toMatch(
+      /already booked/,
+    );
   });
 
   it('frees the old slot when a slot booking moves to another time', async () => {
@@ -175,17 +209,27 @@ describe('Customer reschedule requests (workspace accepts / declines)', () => {
 });
 
 describe('3A · Dine-in, rejection, cancellation, expiry and no-show', () => {
-  it('dine-in: guests × price, customer arrival, then straight to the service', async () => {
+  it('dine-in: seats per slot × price, customer arrival, then straight to the service', async () => {
     const [slot] = await act(SEED.owner, 'createServiceSlots', 'CreateServiceSlotsInput', { listingId: SEED.listingDinner, startTimes: [at(60).toISOString()], capacity: 6 }, 'id');
+    expect(await gqlError(SEED.customer, `mutation($i: BookServiceInput!) { bookService(input: $i) { id } }`, { i: { idempotencyKey: 'bkg-dine-noslot', paymentMethod: 'COD', guests: 2, listingId: SEED.listingDinner, requestedStart: at(60).toISOString() } })).toMatch(
+      /time slot and the number of seats/,
+    );
     const b = await book('bkg-dine-0001', { listingId: SEED.listingDinner, slotId: slot.id, guests: 4 });
     expect(b.totalAmount).toBe('9996.00');
-    await ws('acceptBooking', { bookingId: b.id });
-    await ws('markBookingCustomerArrived', { bookingId: b.id });
+    expect(b.status).toBe('CONFIRMED'); // seats are confirmed straight away, no approval
+    expect(await gqlError(SEED.customer, `mutation($i: BookServiceInput!) { bookService(input: $i) { id } }`, { i: { idempotencyKey: 'bkg-dine-0002', paymentMethod: 'COD', guests: 3, listingId: SEED.listingDinner, slotId: slot.id } })).toMatch(
+      /Not enough seats left/,
+    );
+    await act(SEED.customer, 'markArrivedForBooking', 'BookingActionInput', { bookingId: b.id });
     expect(await ws('startBookingService', { bookingId: b.id })).toMatchObject({ status: 'IN_PROGRESS', remainingMinutes: 90 });
   });
 
   it('a rejection reason reaches the customer; the customer can cancel a confirmed booking', async () => {
     const r = await book('bkg-reject-01', { listingId: SEED.listingConsult, requestedStart: at(70).toISOString() });
+    // An unanswered request moves from Upcoming to New once it is within the hour.
+    await sqlQuery(`update service_bookings set requested_start = now() + interval '40 minutes', requested_end = now() + interval '70 minutes' where id = $1`, [r.id]);
+    expect(await queue('REQUESTS')).toContain(r.id);
+    expect(await queue('UPCOMING')).not.toContain(r.id);
     await act(SEED.owner, 'rejectBooking', 'BookingReasonInput', { bookingId: r.id, reason: 'The doctor is on leave that week' });
     expect(await mine(r.id)).toMatchObject({ status: 'REJECTED', rejectionReason: 'The doctor is on leave that week' });
 

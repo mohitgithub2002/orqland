@@ -9,10 +9,16 @@ export type BookingQueue = (typeof BOOKING_QUEUES)[number];
 const startCol = () => sql`coalesce(${serviceBookings.scheduledStart}, ${serviceBookings.requestedStart})`;
 const withinLead = () => sql`${startCol()} <= now() + make_interval(mins => ${bookingsConfig.leadMinutes})`;
 
+/** Waiting for an answer: a new booking / request, or a time proposal waiting for either side. */
+const AWAITING_REPLY = ['PENDING', 'TIME_PROPOSED'] as const;
+
 /**
- * REQUESTS  booking received / requested, or a time proposal waiting for either side
- * UPCOMING  confirmed and more than BOOKING_LEAD_MINUTES (60) away
- * TODAY     confirmed and due within the hour (start preparation / travel / wait for the customer)
+ * Same rule as orders: every booking (any service type, slot / request / session) stays in UPCOMING until
+ * BOOKING_LEAD_MINUTES (60) before its time, then moves to New (REQUESTS) or Processing (TODAY).
+ *
+ * REQUESTS  "New": not answered yet (booking received / requested, or a time proposal) and due within the hour
+ * UPCOMING  received or confirmed, more than an hour away (answer requests from here too)
+ * TODAY     "Processing": confirmed and due within the hour (start preparation / travel / wait for the customer)
  * ONGOING   getting ready, waiting, travelling, arrived or in progress
  */
 export function bookingQueueCondition(queue: BookingQueue): SQL | undefined {
@@ -20,9 +26,9 @@ export function bookingQueueCondition(queue: BookingQueue): SQL | undefined {
     case 'ALL':
       return undefined;
     case 'REQUESTS':
-      return inArray(serviceBookings.status, ['PENDING', 'TIME_PROPOSED']);
+      return and(inArray(serviceBookings.status, [...AWAITING_REPLY]), withinLead());
     case 'UPCOMING':
-      return and(inArray(serviceBookings.status, ['CONFIRMED']), sql`not (${withinLead()})`);
+      return and(inArray(serviceBookings.status, [...AWAITING_REPLY, 'CONFIRMED']), sql`not (${withinLead()})`);
     case 'TODAY':
       return and(inArray(serviceBookings.status, ['CONFIRMED']), withinLead());
     case 'ONGOING':

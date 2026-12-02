@@ -239,6 +239,13 @@ export const serviceBookings = pgTable(
     /** Workspace → customer distance for at-customer bookings (Mapbox when configured). */
     distanceKm: numeric('distance_km', { precision: 8, scale: 2 }),
     travelMinutes: integer('travel_minutes'),
+    /**
+     * At the customer's location: the person the workspace sends. Name and phone only — this person is not tracked by
+     * GPS; the workspace shares the customer's location with them as a navigation link.
+     */
+    assignedStaffName: varchar('assigned_staff_name', { length: 150 }),
+    assignedStaffPhone: varchar('assigned_staff_phone', { length: 20 }),
+    staffAssignedAt: ts('staff_assigned_at'),
     customerNote: text('customer_note'),
     /** Customer-requested window (instant / requested bookings), e.g. 6 AM – 11 AM. */
     requestedStart: ts('requested_start').notNull(),

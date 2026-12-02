@@ -9,6 +9,8 @@ export interface AssignmentCandidate {
   activeTasks: number;
   /** Time since the agent's last availability change / completed task — longer idle wins ties. */
   idleSeconds: number;
+  /** Busy on another delivery: a manual request is allowed and goes on standby (or runs together if routes overlap). */
+  standby?: boolean;
 }
 
 export interface RankedCandidate extends AssignmentCandidate {

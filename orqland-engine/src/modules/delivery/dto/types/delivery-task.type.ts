@@ -79,6 +79,9 @@ export class DeliveryTaskType {
   @Field(() => String, { nullable: true }) routeSource: string | null;
   @Field(() => Date, { nullable: true }) recalledAt: Date | null;
   @Field(() => String, { nullable: true }) recallReason: string | null;
+  /** Accepted while the agent was busy on another delivery with a different route: waits until that one ends. */
+  @Field() standby: boolean;
+  @Field(() => Date, { nullable: true }) standbySince: Date | null;
   @Field(() => Date, { nullable: true }) returnedAt: Date | null;
   @Field(() => String, { nullable: true }) measuredDistanceKm: string | null;
   /** Rate × estimated km. Always an estimate — final earnings depend on approved km. */

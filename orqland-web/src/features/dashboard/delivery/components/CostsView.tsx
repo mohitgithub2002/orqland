@@ -17,20 +17,42 @@ import { Textarea } from '@/components/ui/textarea';
 import { currentMonth, downloadCsv, formatDate, formatKm, formatMoney, formatPeriod, toCsv } from '@/features/dashboard/common/utils/format';
 import { gqlErrorMessage } from '@/features/dashboard/common/utils/gqlError';
 import { EARNING_STATUS, metaOf } from '@/features/dashboard/common/utils/status';
-import { useCostReport, useDeliveryAction, useDeliveryEarnings, useDeliveryStatements } from '../hooks/useDelivery';
-import type { DeliveryEarning } from '../types/delivery.types';
+import type { StatusTone } from '@/components/ui/status-dot';
+import { useCostReport, useDeliveryAction, useDeliveryEarnings, useDeliveryStatements, useStatementHistory } from '../hooks/useDelivery';
+import type { DeliveryEarning, DeliveryStatement } from '../types/delivery.types';
+
+/** Months of statements shown under "Transaction history". */
+const HISTORY_MONTHS = 6;
+
+/** Paid / part paid / unpaid, from the statement's paid and outstanding amounts. */
+function paymentStatus(s: DeliveryStatement): { tone: StatusTone; label: string } {
+  if (Number(s.finalAmount) > 0 && Number(s.outstandingAmount) <= 0) return { tone: 'good', label: 'Paid' };
+  if (Number(s.paidAmount) > 0) return { tone: 'warning', label: 'Part paid' };
+  if (Number(s.finalAmount) <= 0) return { tone: 'muted', label: 'Nothing due' };
+  return s.status === 'FINAL' ? { tone: 'critical', label: 'Unpaid' } : { tone: 'idle', label: 'Month running' };
+}
+
+/** The agent's rate for the month: the single rate when all deliveries used it, otherwise the average (base / km). */
+function pricePerKm(s: DeliveryStatement, earnings: DeliveryEarning[] | undefined): string {
+  const rates = [...new Set((earnings ?? []).filter((e) => e.agentUserId === s.agentUserId).map((e) => Number(e.ratePerKm)))];
+  if (rates.length === 1) return `${formatMoney(rates[0])}/km`;
+  const km = Number(s.approvedKm);
+  return km > 0 ? `avg ${formatMoney(Number(s.baseAmount) / km)}/km` : '—';
+}
 
 const SOURCE: Record<string, string> = { ESTIMATED_ROUTE: 'Route estimate', GPS_TRACE: 'GPS trace', WORKSPACE_APPROVED: 'Approved by you' };
 
 /**
  * Delivery cost reports and monthly statements (guide §9): earnings = approved billable km × the rate
- * snapshotted at acceptance. Approve, adjust (with reason), mark paid, export.
+ * snapshotted at acceptance. Per agent and month: km driven, price per km, total payable, outstanding and status;
+ * the last six months stay visible as transaction history. Approve, mark paid, export.
  */
 export function CostsView({ orqspaceId }: { orqspaceId: string }) {
   const [period, setPeriod] = useState(currentMonth());
   const report = useCostReport(orqspaceId, period);
   const earnings = useDeliveryEarnings(orqspaceId, period);
   const statements = useDeliveryStatements(orqspaceId, period);
+  const history = useStatementHistory(orqspaceId, HISTORY_MONTHS);
   const [approveFor, setApproveFor] = useState<DeliveryEarning | null>(null);
   const [adjustFor, setAdjustFor] = useState<DeliveryEarning | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
@@ -52,8 +74,8 @@ export function CostsView({ orqspaceId }: { orqspaceId: string }) {
               downloadCsv(
                 `delivery-costs-${period}.csv`,
                 toCsv([
-                  ['Delivery', 'Order', 'Agent', 'Delivered', 'Distance source', 'Billable km', 'Rate/km', 'Base', 'Adjustments', 'Amount', 'Status', 'Payout reference'],
-                  ...(earnings.data ?? []).map((e) => [e.taskNumber, e.orderNumber, e.agentName, e.deliveredAt?.slice(0, 10), e.distanceSource, e.approvedBillableKm, e.ratePerKm, e.baseAmount, e.adjustmentTotal, e.finalAmount, e.status, e.payoutReference]),
+                  ['Delivery', 'Order', 'Agent', 'Delivered', 'Distance source', 'Km driven', 'Price per km', 'Amount', 'Status', 'Payout reference'],
+                  ...(earnings.data ?? []).map((e) => [e.taskNumber, e.orderNumber, e.agentName, e.deliveredAt?.slice(0, 10), e.distanceSource, e.approvedBillableKm, e.ratePerKm, e.finalAmount, e.status, e.payoutReference]),
                 ]),
               )
             }
@@ -73,7 +95,7 @@ export function CostsView({ orqspaceId }: { orqspaceId: string }) {
         <Metric label="Paid" value={r ? formatMoney(r.paidAmount) : '—'} />
       </MetricStrip>
 
-      <Panel title="Monthly statements" description="One per agent. Drafts update as deliveries are approved; the month-end job freezes them as final.">
+      <Panel title={`Statements · ${formatPeriod(period)}`} description="One per agent: kilometres driven this month, the price per km, what is payable and what is still outstanding.">
         {!statements.data ? (
           <Skeleton className="m-4 h-20" />
         ) : statements.data.length === 0 ? (
@@ -83,11 +105,10 @@ export function CostsView({ orqspaceId }: { orqspaceId: string }) {
             <THead>
               <tr>
                 <TH>Agent</TH>
-                <TH>Period</TH>
                 <TH align="right">Deliveries</TH>
-                <TH align="right">Km</TH>
-                <TH align="right">Adjustments</TH>
-                <TH align="right">Total</TH>
+                <TH align="right">Km driven</TH>
+                <TH align="right">Price per km</TH>
+                <TH align="right">Total payable</TH>
                 <TH align="right">Outstanding</TH>
                 <TH align="right">COD held</TH>
                 <TH>Status</TH>
@@ -95,24 +116,26 @@ export function CostsView({ orqspaceId }: { orqspaceId: string }) {
               </tr>
             </THead>
             <TBody>
-              {statements.data.map((s) => (
+              {statements.data.map((s) => {
+                const pay = paymentStatus(s);
+                return (
                 <TR key={s.id}>
                   <TD>
                     {s.agentName} <span className="block font-mono text-[11px] text-muted-foreground">{s.agentOrqUserId}</span>
                   </TD>
-                  <TD className="text-[12.5px]">
-                    {formatDate(s.periodStart)} – {formatDate(s.periodEnd)}
-                  </TD>
                   <TD align="right">{s.deliveries}</TD>
-                  <TD align="right">{Number(s.approvedKm).toFixed(1)}</TD>
-                  <TD align="right">{formatMoney(s.adjustments)}</TD>
+                  <TD align="right">{Number(s.approvedKm).toFixed(1)} km</TD>
+                  <TD align="right">{pricePerKm(s, earnings.data)}</TD>
                   <TD align="right" className="font-medium">
                     {formatMoney(s.finalAmount)}
                   </TD>
-                  <TD align="right">{formatMoney(s.outstandingAmount)}</TD>
+                  <TD align="right" className={Number(s.outstandingAmount) > 0 ? 'font-medium text-amber-700' : undefined}>
+                    {formatMoney(s.outstandingAmount)}
+                  </TD>
                   <TD align="right">{formatMoney(Math.max(Number(s.codCollected) - Number(s.codSettled), 0))}</TD>
                   <TD>
-                    <StatusDot tone={s.status === 'FINAL' ? 'good' : 'idle'} label={s.status === 'FINAL' ? 'Final' : 'Draft'} className="text-[12.5px]" />
+                    <StatusDot tone={pay.tone} label={pay.label} className="text-[12.5px]" />
+                    <span className="block pl-3.5 text-[11px] text-muted-foreground">{s.status === 'FINAL' ? 'Statement final' : 'Draft'}</span>
                   </TD>
                   <TD align="right">
                     <Button
@@ -122,12 +145,14 @@ export function CostsView({ orqspaceId }: { orqspaceId: string }) {
                         downloadCsv(
                           `statement-${s.agentOrqUserId}-${period}.csv`,
                           toCsv([
-                            ['Delivery', 'Order', 'Delivered', 'Billable km', 'Rate/km', 'Base', 'Adjustments', 'Amount', 'Status'],
+                            ['Delivery', 'Order', 'Delivered', 'Km driven', 'Price per km', 'Amount', 'Status'],
                             ...(earnings.data ?? [])
                               .filter((e) => e.agentUserId === s.agentUserId)
-                              .map((e) => [e.taskNumber, e.orderNumber, e.deliveredAt?.slice(0, 10), e.approvedBillableKm, e.ratePerKm, e.baseAmount, e.adjustmentTotal, e.finalAmount, e.status]),
+                              .map((e) => [e.taskNumber, e.orderNumber, e.deliveredAt?.slice(0, 10), e.approvedBillableKm, e.ratePerKm, e.finalAmount, e.status]),
                             [],
-                            ['Total', '', '', s.approvedKm, '', s.baseAmount, s.adjustments, s.finalAmount, s.status],
+                            ['Total payable', '', '', s.approvedKm, '', s.finalAmount, pay.label],
+                            ['Paid', '', '', '', '', s.paidAmount, ''],
+                            ['Outstanding', '', '', '', '', s.outstandingAmount, ''],
                           ]),
                         )
                       }
@@ -136,7 +161,50 @@ export function CostsView({ orqspaceId }: { orqspaceId: string }) {
                     </Button>
                   </TD>
                 </TR>
-              ))}
+                );
+              })}
+            </TBody>
+          </Table>
+        )}
+      </Panel>
+
+      <Panel title="Transaction history" description={`The last ${HISTORY_MONTHS} months, one row per agent and month.`}>
+        {history.error ? (
+          <ErrorNote className="m-4" message={gqlErrorMessage(history.error)} />
+        ) : history.isLoading ? (
+          <Skeleton className="m-4 h-24" />
+        ) : history.rows.length === 0 ? (
+          <EmptyState title={`No statements in the last ${HISTORY_MONTHS} months`} />
+        ) : (
+          <Table>
+            <THead>
+              <tr>
+                <TH>Month</TH>
+                <TH>Agent</TH>
+                <TH align="right">Km driven</TH>
+                <TH align="right">Total payable</TH>
+                <TH align="right">Paid</TH>
+                <TH align="right">Outstanding</TH>
+                <TH>Status</TH>
+              </tr>
+            </THead>
+            <TBody>
+              {history.rows.map((s) => {
+                const pay = paymentStatus(s);
+                return (
+                  <TR key={s.id}>
+                    <TD className="text-[12.5px] font-medium">{formatPeriod(s.periodMonth)}</TD>
+                    <TD>{s.agentName}</TD>
+                    <TD align="right">{Number(s.approvedKm).toFixed(1)} km</TD>
+                    <TD align="right">{formatMoney(s.finalAmount)}</TD>
+                    <TD align="right">{formatMoney(s.paidAmount)}</TD>
+                    <TD align="right">{formatMoney(s.outstandingAmount)}</TD>
+                    <TD>
+                      <StatusDot tone={pay.tone} label={pay.label} className="text-[12.5px]" />
+                    </TD>
+                  </TR>
+                );
+              })}
             </TBody>
           </Table>
         )}
@@ -175,7 +243,7 @@ export function CostsView({ orqspaceId }: { orqspaceId: string }) {
                 <TH>Delivery</TH>
                 <TH>Agent</TH>
                 <TH>Distance</TH>
-                <TH align="right">Rate</TH>
+                <TH align="right">Price per km</TH>
                 <TH align="right">Amount</TH>
                 <TH>Status</TH>
                 <TH />
@@ -209,7 +277,7 @@ export function CostsView({ orqspaceId }: { orqspaceId: string }) {
                         {e.measuredDistanceKm ? ` · GPS ${formatKm(e.measuredDistanceKm)}` : ''}
                       </span>
                     </TD>
-                    <TD align="right">{formatMoney(e.ratePerKm)}</TD>
+                    <TD align="right">{formatMoney(e.ratePerKm)}/km</TD>
                     <TD align="right" className="font-medium">
                       {formatMoney(e.finalAmount)}
                       {Number(e.adjustmentTotal) !== 0 && <span className="block text-[11px] font-normal text-muted-foreground">adj {formatMoney(e.adjustmentTotal)}</span>}

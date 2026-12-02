@@ -194,15 +194,22 @@ describe('Customer pickup: ready for collection → arrival → verification →
 describe('Cancellation rules and the live-order recall', () => {
   let live: { id: string; taskId: string };
 
-  it('marks an agent on a delivery as at capacity and refuses to assign them another', async () => {
+  it('shows an agent on a delivery as busy; a request still reaches them and waits on standby when the route differs', async () => {
     live = await outForDelivery('lc-recall-1');
-    const agents = (await gql(SEED.owner, `query { orqspaceDeliveryAgents(filter: { orqspaceId: "${SEED.orqspace}" }) { agent { atCapacity activeTaskCount maxConcurrentTasks } } }`)).orqspaceDeliveryAgents;
-    expect(agents[0].agent).toEqual({ atCapacity: true, activeTaskCount: 1, maxConcurrentTasks: 1 });
+    const agents = (await gql(SEED.owner, `query { orqspaceDeliveryAgents(filter: { orqspaceId: "${SEED.orqspace}" }) { agent { atCapacity activeTaskCount maxConcurrentTasks onDelivery availability } } }`)).orqspaceDeliveryAgents;
+    expect(agents[0].agent).toEqual({ atCapacity: true, activeTaskCount: 1, maxConcurrentTasks: 1, onDelivery: true, availability: 'BUSY' });
     const other = await place('lc-capacity');
     await act(SEED.owner, 'acceptOrder', 'AcceptOrderInput', { orderId: other.id, startPreparation: true });
-    expect(
-      await gqlError(SEED.owner, `mutation($i: DispatchOrderInput!) { dispatchOrder(input: $i) { id } }`, { i: { orderId: other.id, mode: 'AGENT', assignmentType: 'MANUAL', agentUserId: SEED.agentRavi } }),
-    ).toMatch(/at capacity/);
+    const sent = await act(SEED.owner, 'dispatchOrder', 'DispatchOrderInput', { orderId: other.id, mode: 'AGENT', assignmentType: 'MANUAL', agentUserId: SEED.agentRavi }, 'id status currentOffer { id }');
+    expect(sent.dispatchOrder.status).toBe('OFFERED');
+    // A drop far from the current route: once accepted it waits until the current delivery ends.
+    await sqlQuery(`update delivery_tasks set dropoff_lat = 13.3500, dropoff_lng = 80.0500 where id = $1`, [sent.dispatchOrder.id]);
+    const accepted = await act(SEED.agentRavi, 'acceptDeliveryOffer', 'OfferResponseInput', { offerId: sent.dispatchOrder.currentOffer.id }, 'status standby');
+    expect(accepted.acceptDeliveryOffer).toEqual({ status: 'ACCEPTED', standby: true });
+    expect(await gqlError(SEED.agentRavi, `mutation($i: TaskActionInput!) { markArrivingAtPickup(input: $i) { status } }`, { i: { taskId: sent.dispatchOrder.id } })).toMatch(/on standby/);
+    expect(await notificationTypes(SEED.owner)).toContain('DELIVERY_STATUS_CHANGED');
+    // Tidy up so the agent has only the live delivery for the recall tests below.
+    await act(SEED.owner, 'cancelDeliveryTask', 'TaskReasonInput', { taskId: sent.dispatchOrder.id, reason: 'Sending it another way' }, 'status');
   });
 
   it('agents cannot cancel after accepting; the workspace cannot cancel a live order outright', async () => {

@@ -13,7 +13,7 @@ export const ORDER_STATUS: Record<string, StatusMeta> = {
   ACCEPTED: m('active', 'Accepted'),
   PREPARING: m('active', 'Preparing'),
   READY_FOR_FULFILMENT: m('warning', 'Ready'),
-  AWAITING_CUSTOMER_PICKUP: m('active', 'Awaiting pickup'),
+  AWAITING_CUSTOMER_PICKUP: m('active', 'Waiting for customer'),
   OUT_FOR_DELIVERY: m('live', 'Out for delivery'),
   DELIVERY_FAILED: m('critical', 'Delivery failed'),
   DELIVERY_RECALLED: m('critical', 'Recalled'),
@@ -80,7 +80,7 @@ export const CONNECTION_STATUS: Record<string, StatusMeta> = {
   DECLINED: m('idle', 'Declined'),
   CANCELLED: m('idle', 'Cancelled'),
   EXPIRED: m('idle', 'Expired'),
-  DISCONNECTED: m('idle', 'Disconnected'),
+  DISCONNECTED: m('idle', 'Removed'),
 };
 
 export const COD_STATUS: Record<string, StatusMeta> = {

@@ -70,8 +70,8 @@ export function OngoingCard({ order, orqspaceId, onOpen }: OrderCardProps) {
     );
   } else if (order.orderStatus === 'AWAITING_CUSTOMER_PICKUP') {
     tone = 'green';
-    title = order.customerArrivedAt ? 'Customer is here' : 'Ready for collection';
-    sub = order.customerArrivedAt ? `Arrived ${timeAgo(order.customerArrivedAt)}` : `Customer notified · ready ${timeAgo(order.readyAt)}`;
+    title = order.customerArrivedAt ? 'Customer is here' : 'Waiting for customer';
+    sub = order.customerArrivedAt ? `Arrived ${timeAgo(order.customerArrivedAt)}` : `Prepared ${timeAgo(order.readyAt)} · customer notified`;
     body = (
       <>
         {order.customerArrivedAt && (
@@ -84,14 +84,9 @@ export function OngoingCard({ order, orqspaceId, onOpen }: OrderCardProps) {
       </>
     );
     actions = (
-      <>
-        <ActionButton variant="soft" disabled={pending} onClick={() => run('reopenOrderForFulfilment')}>
-          Change fulfilment
-        </ActionButton>
-        <ActionButton onClick={() => setDialog('verify')}>
-          <PackageCheck className="size-4" /> Verify & hand over
-        </ActionButton>
-      </>
+      <ActionButton onClick={() => setDialog('verify')}>
+        <PackageCheck className="size-4" /> Verify & hand over
+      </ActionButton>
     );
   } else if (order.orderStatus === 'READY_FOR_FULFILMENT' && !active) {
     tone = 'green';
@@ -100,7 +95,7 @@ export function OngoingCard({ order, orqspaceId, onOpen }: OrderCardProps) {
     body = isPickupOrder(order) ? <Note>The customer asked to collect this order.</Note> : <AssignDeliveryPartner order={order} orqspaceId={orqspaceId} />;
     actions = (
       <ActionButton variant={isPickupOrder(order) ? 'ink' : 'soft'} disabled={pending} onClick={() => run('markOrderAwaitingPickup')}>
-        {isPickupOrder(order) ? 'Ready for collection' : 'Customer pickup instead'}
+        {isPickupOrder(order) ? 'Wait for customer' : 'Customer pickup instead'}
       </ActionButton>
     );
   } else if (d && self) {
@@ -113,9 +108,11 @@ export function OngoingCard({ order, orqspaceId, onOpen }: OrderCardProps) {
     const prePickup = PRE_PICKUP.includes(d.status);
     const km = agentDistanceKm(order, prePickup ? 'pickup' : 'dropoff');
     const eta = travelMinutes(km);
-    title = prePickup ? (km !== null && km <= 0.1 ? 'Agent at the shop' : 'Waiting for agent') : 'On the way';
+    title = d.standby ? 'Agent on standby' : prePickup ? (km !== null && km <= 0.1 ? 'Agent at the shop' : 'Waiting for agent') : 'On the way';
     tone = prePickup ? 'amber' : 'blue';
-    sub = prePickup
+    sub = d.standby
+      ? `${d.agent?.displayName ?? 'The agent'} is finishing another delivery — they come for this one right after`
+      : prePickup
       ? d.agent
         ? `${d.agent.displayName} is ${km !== null ? `${formatKm(km)} away` : 'on the way'} — hand over when they arrive`
         : 'Looking for an agent'

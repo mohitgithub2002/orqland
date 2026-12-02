@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import {
   deliveryStatusEvents,
   deliveryTasks,
@@ -13,7 +13,7 @@ import { OrderLifecycleService } from '@/modules/orders/services/lifecycle/order
 import { AuditService } from '@/modules/orders/services/shared/audit.service';
 import { RealtimeEventsService } from '@/modules/realtime/realtime-events.service';
 import { room } from '@/modules/realtime/realtime.types';
-import { canTaskTransition, type TaskActor } from '../../helpers/delivery-state-machine';
+import { AGENT_LOAD_STATUSES, canTaskTransition, type TaskActor } from '../../helpers/delivery-state-machine';
 import { AgentAvailabilityService } from '../agents/agent-availability.service';
 import { CodService } from '../cod/cod.service';
 import { EarningsService } from '../earnings/earnings.service';
@@ -81,6 +81,8 @@ export class TaskTransitionsService {
       RETURNED_TO_ORIGIN: { returnedAt: now },
     };
     const timestamps = timestampPatches[to] ?? {};
+    // A standby delivery that is unassigned or cancelled is no longer waiting for anyone.
+    if (task.standbySince && !AGENT_LOAD_STATUSES.includes(to)) timestamps.standbySince = null;
 
     const [updated] = await tx
       .update(deliveryTasks)
@@ -118,9 +120,44 @@ export class TaskTransitionsService {
     await this.syncFinance(tx, updated, to, opts);
 
     const agentIds = new Set([task.agentUserId, updated.agentUserId].filter((id): id is string => !!id));
-    for (const agentUserId of agentIds) await this.availability.refreshBusy(tx, agentUserId);
+    for (const agentUserId of agentIds) {
+      if (!AGENT_LOAD_STATUSES.includes(to)) await this.startStandby(tx, agentUserId);
+      await this.availability.refreshBusy(tx, agentUserId);
+    }
     this.publish(updated, task.agentUserId);
     return updated;
+  }
+
+  /**
+   * Once an agent has no running delivery left, their standby delivery (if any) becomes the current one. Returns the
+   * started task. Runs inside the transition that freed the agent.
+   */
+  async startStandby(tx: DbTx, agentUserId: string): Promise<TaskRow | null> {
+    const live = await tx
+      .select({ id: deliveryTasks.id, standbySince: deliveryTasks.standbySince })
+      .from(deliveryTasks)
+      .where(and(eq(deliveryTasks.agentUserId, agentUserId), inArray(deliveryTasks.status, AGENT_LOAD_STATUSES)));
+    if (live.some((t) => !t.standbySince)) return null;
+    const [next] = await tx
+      .select()
+      .from(deliveryTasks)
+      .where(and(eq(deliveryTasks.agentUserId, agentUserId), inArray(deliveryTasks.status, AGENT_LOAD_STATUSES), isNotNull(deliveryTasks.standbySince)))
+      .orderBy(asc(deliveryTasks.standbySince))
+      .limit(1)
+      .for('update');
+    if (!next) return null;
+    const [started] = await tx.update(deliveryTasks).set({ standbySince: null, version: next.version + 1 }).where(eq(deliveryTasks.id, next.id)).returning();
+    await tx.insert(deliveryStatusEvents).values({
+      taskId: next.id,
+      fromStatus: next.status,
+      toStatus: next.status,
+      actorUserId: null,
+      actorRole: 'SYSTEM',
+      reason: 'Standby ended — the agent finished their previous delivery',
+      metadata: { standbyEnded: true },
+    });
+    this.publish(started);
+    return started;
   }
 
   private async syncOrder(tx: DbTx, task: TaskRow, from: DeliveryTaskStatus, to: DeliveryTaskStatus, opts: TaskTransitionOptions) {

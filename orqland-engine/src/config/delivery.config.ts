@@ -52,6 +52,11 @@ export const deliveryConfig = {
   pickupGeofenceMeters: num('DELIVERY_PICKUP_GEOFENCE_METERS', 50),
   /** A reported position less accurate than this cannot be used for the pickup geofence. */
   pickupGeofenceMaxAccuracyMeters: num('DELIVERY_PICKUP_GEOFENCE_MAX_ACCURACY_M', 100),
+  /**
+   * Multi-workspace deliveries: a second delivery whose pickup and drop are both within this many km of the agent's
+   * current route is picked up and dropped together; otherwise it waits on standby.
+   */
+  routeOverlapKm: num('DELIVERY_ROUTE_OVERLAP_KM', 2),
   slaAcceptMinutes: num('DELIVERY_SLA_ACCEPT_MINUTES', 10),
   slaPickupMinutes: num('DELIVERY_SLA_PICKUP_MINUTES', 20),
   slaDeliverMinutes: num('DELIVERY_SLA_DELIVER_MINUTES', 45),

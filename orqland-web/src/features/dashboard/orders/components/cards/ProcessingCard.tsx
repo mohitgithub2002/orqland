@@ -35,7 +35,7 @@ export function ProcessingCard({ order, orqspaceId, onOpen }: OrderCardProps) {
       leftExtra={<PrepTimer order={order} now={now} extending={pending} onExtend={() => run('extendOrderPreparation', { minutes: PREP_EXTENSION_MINUTES })} />}
       actions={
         <ActionButton disabled={pending} onClick={() => (pickup ? void runSteps(['markOrderReady', 'markOrderAwaitingPickup']) : run('markOrderReady'))}>
-          {pending ? 'Saving…' : pickup ? 'Prepared · ready for pickup' : 'Mark as prepared'}
+          {pending ? 'Saving…' : pickup ? 'Prepared · wait for customer' : 'Mark as prepared'}
         </ActionButton>
       }
     >

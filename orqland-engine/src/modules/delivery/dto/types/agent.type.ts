@@ -76,6 +76,8 @@ export class DeliveryAgentSummaryType {
   @Field() vehicleNumberMasked: string;
   @Field() kycValid: boolean;
   @Field(() => Int) activeTaskCount: number;
+  /** The agent is driving a delivery right now (any workspace). Such agents are never shown as available. */
+  @Field() onDelivery: boolean;
   @Field(() => Int) maxConcurrentTasks: number;
   /** Already on as many active deliveries as they can take — cannot be selected for a new one. */
   @Field() atCapacity: boolean;

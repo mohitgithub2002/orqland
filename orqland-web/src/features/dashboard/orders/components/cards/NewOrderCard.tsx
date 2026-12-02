@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { ReasonDialog } from '@/features/dashboard/common/components/ReasonDialog';
 import { timeAgo } from '@/features/dashboard/common/utils/format';
-import { deliveryTypeLabel, formatWhen } from '../../utils/order-display';
+import { deliveryTypeLabel } from '../../utils/order-display';
 import { ActionButton, CustomerNote, Fact, Facts, InlineError, OrderCardFrame, StatusHeading } from './parts';
 import type { OrderCardProps } from './types';
 import { useCardAction } from './useCardAction';
@@ -23,7 +23,7 @@ export function NewOrderCard({ order, onOpen }: OrderCardProps) {
         <StatusHeading
           tone="blue"
           title={order.scheduledFor ? (pickup ? 'Scheduled pickup' : 'Scheduled delivery') : 'New order'}
-          sub={order.scheduledFor ? `For ${formatWhen(order.scheduledFor, order.timezone)} · received ${timeAgo(order.createdAt)}` : `Received ${timeAgo(order.createdAt)}`}
+          sub={`Received ${timeAgo(order.createdAt)}`}
         />
       }
       actions={
@@ -39,7 +39,6 @@ export function NewOrderCard({ order, onOpen }: OrderCardProps) {
     >
       <Facts>
         <Fact label="Delivery type">{deliveryTypeLabel(order)}</Fact>
-        <Fact label="Wanted">{order.scheduledFor ? formatWhen(order.scheduledFor, order.timezone) : 'As soon as possible'}</Fact>
       </Facts>
       <CustomerNote order={order} />
       {lowStock.length > 0 && (

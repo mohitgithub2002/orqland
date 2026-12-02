@@ -148,7 +148,7 @@ export function CheckoutSheet({ open, onOpenChange, lines, onPlaced }: CheckoutS
                     <input
                       type="datetime-local"
                       value={scheduledFor}
-                      min={new Date(Date.now() + 35 * 60_000 - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)}
+                      min={new Date(Date.now() + 65 * 60_000 - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)}
                       onChange={(e) => setScheduledFor(e.target.value)}
                       className="h-10 rounded-lg border border-border bg-card px-3 text-sm text-foreground"
                     />
